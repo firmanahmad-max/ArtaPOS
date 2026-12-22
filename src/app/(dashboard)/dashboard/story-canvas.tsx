@@ -6,10 +6,12 @@ import {
   effectivePrice,
   splitEmphasis,
   stockLabel,
+  type ContentEdition,
   type DailyItem,
   type DailyKind,
   type PromoProduct,
 } from "@/lib/daily-content";
+import { StoryCanvas2027 } from "./story-canvas-2027";
 
 const display = Playfair_Display({ subsets: ["latin"], weight: ["800"], style: ["normal", "italic"], display: "swap" });
 
@@ -70,8 +72,18 @@ export interface StoryStore {
  */
 export const StoryCanvas = forwardRef<
   HTMLDivElement,
-  { kind: DailyKind; item: DailyItem; store: StoryStore; dateLabel: string }
->(function StoryCanvas({ kind, item, store, dateLabel }, ref) {
+  {
+    kind: DailyKind;
+    item: DailyItem;
+    store: StoryStore;
+    dateLabel: string;
+    /** 2027 = tema futuristik edisi baru; default klasik. */
+    edition?: ContentEdition;
+    /** Nomor urut konten (mis. "07/30") untuk label HUD tema 2027. */
+    serial?: string;
+  }
+>(function StoryCanvas({ kind, item, store, dateLabel, edition = 2026, serial }, ref) {
+  if (edition === 2027) return <StoryCanvas2027 ref={ref} kind={kind} item={item} store={store} dateLabel={dateLabel} serial={serial} />;
   const t = THEME[kind];
   const [pre, em, post] = splitEmphasis(item.title, item.emphasis);
   const long = item.title.length > 48;

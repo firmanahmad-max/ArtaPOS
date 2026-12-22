@@ -3,10 +3,13 @@
 import { useRef, useState } from "react";
 import { toast } from "sonner";
 import Link from "next/link";
-import { Copy, Download, Loader2, PencilLine, Quote, Share2, Store } from "lucide-react";
+import { Copy, Download, Loader2, PencilLine, Quote, Share2, Sparkles, Store } from "lucide-react";
 import {
   DAILY_KIND_META,
   activeCustom,
+  contentEdition,
+  contentSerial,
+  kindKicker,
   discountPct,
   effectivePrice,
   stockLabel,
@@ -49,6 +52,7 @@ export function DailyContentCard({
   /** Dibagikan + diunduh 7 hari terakhir (statistik). */
   sharesThisWeek?: number;
 }) {
+  const edition = contentEdition(now);
   const hasPromo = activeCustom(custom, now).some((c) => c.kind === "promo");
   const kinds = dailyKinds(hasPromo);
   const [kind, setKind] = useState<DailyKind>(defaultKind);
@@ -72,8 +76,8 @@ export function DailyContentCard({
     try {
       const { mode } = await shareNodeAsImage(storyRef.current, {
         fileName,
-        title: DAILY_KIND_META[shownKind].kicker,
-        text: dailyShareText(shownKind, item, store.name, store.phone),
+        title: kindKicker(shownKind, edition),
+        text: dailyShareText(shownKind, item, store.name, store.phone, edition),
         pixelRatio: 1,
         backgroundColor: "#111111",
         downloadOnly,
@@ -92,7 +96,7 @@ export function DailyContentCard({
   };
 
   const copyText = () =>
-    navigator.clipboard.writeText(dailyShareText(shownKind, item, store.name, store.phone)).then(
+    navigator.clipboard.writeText(dailyShareText(shownKind, item, store.name, store.phone, edition)).then(
       () => {
         toast.success("Teks disalin.");
         track("COPY");
@@ -110,7 +114,14 @@ export function DailyContentCard({
             </span>
             <div>
               <h2 className="text-[15px] font-bold tracking-tight">Konten harian</h2>
-              <p className="text-xs text-muted-foreground">Berganti setiap hari · siap dibagikan ke Status WA &amp; Story IG</p>
+              <p className="text-xs text-muted-foreground">
+                Berganti setiap hari · siap dibagikan ke Status WA &amp; Story IG
+                {edition === 2027 && (
+                  <span className="ml-1.5 inline-flex items-center gap-0.5 rounded-full bg-primary/10 px-1.5 py-px text-[10px] font-bold text-primary">
+                    <Sparkles className="size-2.5" /> Edisi 2027
+                  </span>
+                )}
+              </p>
             </div>
           </div>
           {canManage && (
@@ -138,7 +149,7 @@ export function DailyContentCard({
 
         <div className="rounded-2xl bg-muted/70 px-5 py-4">
           <p className="flex flex-wrap items-center gap-2 text-[10.5px] font-bold uppercase tracking-[.1em] text-primary">
-            {DAILY_KIND_META[shownKind].kicker}
+            {kindKicker(shownKind, edition)}
             {picked.customId && (
               <span className="inline-flex items-center gap-1 rounded-full bg-primary/10 px-2 py-0.5 text-[10px] tracking-normal normal-case">
                 <Store className="size-3" /> Konten toko
@@ -195,7 +206,15 @@ export function DailyContentCard({
           role="img"
         >
           <div style={{ transform: `scale(${SCALE})`, transformOrigin: "top left", width: STORY_W, height: STORY_H }}>
-            <StoryCanvas ref={storyRef} kind={shownKind} item={item} store={store} dateLabel={dateLabel} />
+            <StoryCanvas
+              ref={storyRef}
+              kind={shownKind}
+              item={item}
+              store={store}
+              dateLabel={dateLabel}
+              edition={edition}
+              serial={contentSerial(picked.key)}
+            />
           </div>
         </div>
       </div>

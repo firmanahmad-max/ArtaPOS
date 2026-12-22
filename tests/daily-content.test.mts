@@ -134,3 +134,48 @@ test("PC Gaming: pustaka 30 konten, langkah opsional, kunci statistik", async ()
   assert.deepEqual(validateDailyItem({ ...ok, steps: ["a", "b", "c"] }), {});
   assert.ok(validateDailyItem({ ...ok, steps: ["a", "", ""] }).steps); // sebagian → ditolak
 });
+
+test("edisi 2027: pustaka baru 30/jenis, aktif mulai 1 Jan 2027 WIB, kunci statistik terpisah", async () => {
+  const { DAILY_CONTENT_2027 } = await import("../src/lib/daily-content-2027.ts");
+  const { contentEdition, builtinByKey, kindKicker } = await import("../src/lib/daily-content.ts");
+  const oldTitles = new Set(Object.values(DAILY_CONTENT).flat().map((i) => i.title));
+  for (const [kind, list] of Object.entries(DAILY_CONTENT_2027)) {
+    assert.equal(list.length, 30, kind);
+    const seen = new Set<string>();
+    for (const it of list) {
+      if (it.emphasis) assert.ok(it.title.includes(it.emphasis), `${kind}: "${it.emphasis}" tak ada di "${it.title}"`);
+      assert.ok(it.title.length <= 70, `${kind}: judul terlalu panjang: ${it.title}`);
+      assert.ok(it.cta.length >= 3 && it.cta.length <= 60, `${kind}: cta: ${it.cta}`);
+      assert.ok(it.body.length >= 10 && it.body.length <= 240, `${kind}: body ${it.body.length}`);
+      assert.ok(!oldTitles.has(it.title), `judul sama dgn edisi lama: ${it.title}`);
+      assert.ok(!seen.has(it.title), `judul ganda: ${it.title}`);
+      seen.add(it.title);
+      for (const s of it.steps ?? []) assert.ok(s.length <= 40, `langkah terlalu panjang: ${s}`);
+      if (it.compare) assert.ok(it.compare.b.pct <= 100 && it.compare.a.pct >= 0 && it.compare.a.pct <= it.compare.b.pct);
+    }
+  }
+  assert.ok(DAILY_CONTENT_2027.tips.every((t) => t.steps?.length === 3));
+
+  const lastOld = at("2026-12-31T23:59:00");
+  const firstNew = at("2027-01-01T00:00:00");
+  assert.equal(contentEdition(lastOld), 2026);
+  assert.equal(contentEdition(firstNew), 2027);
+  const p = pickDaily("tips", firstNew)!;
+  assert.match(p.key, /^builtin:2027:tips:\d+$/);
+  assert.ok(DAILY_CONTENT_2027.tips.includes(p.item));
+  assert.match(pickDaily("tips", lastOld)!.key, /^builtin:tips:\d+$/);
+  // Edisi bisa dipaksa (pratinjau).
+  assert.match(pickDaily("fakta", lastOld, [], 2027)!.key, /^builtin:2027:fakta:/);
+
+  assert.equal(builtinByKey("builtin:2027:gaming:3")!.item, DAILY_CONTENT_2027.gaming[3]);
+  assert.equal(builtinByKey("builtin:2027:gaming:3")!.edition, 2027);
+  assert.equal(builtinByKey("builtin:gaming:3")!.item, DAILY_CONTENT.gaming[3]);
+  assert.equal(builtinByKey("builtin:2028:gaming:3"), null);
+  assert.equal(builtinByKey("builtin:2027:promo:0"), null);
+
+  assert.equal(kindKicker("motivasi", 2027), "MINDSET 2027");
+  const txt = dailyShareText("tips", DAILY_CONTENT_2027.tips[0], "Max Computer", "0812", 2027);
+  assert.match(txt, /⚡ \*SMART TIPS\*/);
+  assert.match(txt, /👉 .*Max Computer/);
+  assert.doesNotMatch(dailyShareText("tips", DAILY_CONTENT.tips[0], "Max Computer"), /⚡|👉/);
+});

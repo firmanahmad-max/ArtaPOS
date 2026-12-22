@@ -5,6 +5,8 @@
  * dan bergilir otomatis per hari WIB. Murni (tanpa I/O), unit-tested.
  */
 
+import { DAILY_CONTENT_2027 } from "./daily-content-2027.ts";
+
 export type DailyKind = "motivasi" | "tips" | "fakta" | "gaming" | "promo";
 /** Jenis yang punya pustaka bawaan (promo hanya dari toko). */
 export type BuiltinKind = Exclude<DailyKind, "promo">;
@@ -63,6 +65,39 @@ export const DAILY_KIND_META: Record<DailyKind, { label: string; kicker: string 
   gaming: { label: "PC Gaming", kicker: "PC GAMING" },
   promo: { label: "Promo", kicker: "PROMO TOKO" },
 };
+
+/** Edisi pustaka & tampilan gambar. 2027 = konten baru + tema visual futuristik. */
+export type ContentEdition = 2026 | 2027;
+/** Edisi 2027 tampil otomatis mulai tanggal ini (WIB). */
+export const EDITION_2027_START = "2027-01-01";
+
+/** Edisi yang berlaku pada hari `now` (WIB). */
+export function contentEdition(now: number): ContentEdition {
+  return wibDateKey(now) >= EDITION_2027_START ? 2027 : 2026;
+}
+
+/** Kicker (label di gambar & teks bagikan) per edisi. */
+const KICKER_2027: Record<DailyKind, string> = {
+  motivasi: "MINDSET 2027",
+  tips: "SMART TIPS",
+  fakta: "TECH FACT",
+  gaming: "GAMING LAB",
+  promo: "PROMO SPESIAL",
+};
+
+export function kindKicker(kind: DailyKind, edition: ContentEdition = 2026): string {
+  return edition === 2027 ? KICKER_2027[kind] : DAILY_KIND_META[kind].kicker;
+}
+
+/** Pustaka konten bawaan per edisi. */
+export function builtinLibrary(edition: ContentEdition): Record<BuiltinKind, DailyItem[]> {
+  return edition === 2027 ? DAILY_CONTENT_2027 : DAILY_CONTENT;
+}
+
+/** Kunci statistik konten bawaan (edisi 2026 memakai format lama agar data lama tetap terbaca). */
+export function builtinKey(kind: BuiltinKind, index: number, edition: ContentEdition): string {
+  return edition === 2027 ? `builtin:2027:${kind}:${index}` : `builtin:${kind}:${index}`;
+}
 
 const CTA_GENERAL = "Butuh servis atau upgrade?";
 
@@ -249,11 +284,12 @@ export function pickDaily(
   kind: DailyKind,
   now: number,
   custom: CustomDailyItem[] = [],
+  edition: ContentEdition = contentEdition(now),
 ): { item: DailyItem; customId: string | null; key: string } | null {
   const day = wibDayNumber(now);
   const mine = activeCustom(custom, now).filter((c) => c.kind === kind);
-  const builtin = kind === "promo" ? [] : DAILY_CONTENT[kind];
-  const fromBuiltin = (i: number) => ({ item: builtin[i], customId: null, key: `builtin:${kind}:${i}` });
+  const builtin = kind === "promo" ? [] : builtinLibrary(edition)[kind];
+  const fromBuiltin = (i: number) => ({ item: builtin[i], customId: null, key: builtinKey(kind as BuiltinKind, i, edition) });
   if (mine.length === 0) return builtin.length ? fromBuiltin(day % builtin.length) : null;
   if (builtin.length === 0 || day % 2 === 0) {
     const c = mine[(builtin.length === 0 ? day : Math.floor(day / 2)) % mine.length];
@@ -263,17 +299,27 @@ export function pickDaily(
 }
 
 /** Konten bawaan dari kunci statistik "builtin:<jenis>:<indeks>" (validasi server). */
-export function builtinByKey(key: string): { kind: BuiltinKind; item: DailyItem } | null {
-  const m = /^builtin:(motivasi|tips|fakta|gaming):(\d{1,3})$/.exec(key);
+export function builtinByKey(key: string): { kind: BuiltinKind; item: DailyItem; edition: ContentEdition } | null {
+  const m = /^builtin:(?:(2027):)?(motivasi|tips|fakta|gaming):(\d{1,3})$/.exec(key);
   if (!m) return null;
-  const kind = m[1] as BuiltinKind;
-  const item = DAILY_CONTENT[kind][Number(m[2])];
-  return item ? { kind, item } : null;
+  const edition: ContentEdition = m[1] ? 2027 : 2026;
+  const kind = m[2] as BuiltinKind;
+  const item = builtinLibrary(edition)[kind][Number(m[3])];
+  return item ? { kind, item, edition } : null;
+}
+
+/** Nomor urut untuk label HUD gambar: "07/30" (bawaan) atau "TOKO" (konten toko). */
+export function contentSerial(key: string): string {
+  if (key.startsWith("custom:")) return "TOKO";
+  const b = builtinByKey(key);
+  if (!b) return "";
+  const i = builtinLibrary(b.edition)[b.kind].indexOf(b.item);
+  return `${String(i + 1).padStart(2, "0")}/${builtinLibrary(b.edition)[b.kind].length}`;
 }
 
 /** Konten bawaan hari ini (tanpa konten toko). */
-export function dailyItem(kind: BuiltinKind, now: number): DailyItem {
-  return pickDaily(kind, now)!.item;
+export function dailyItem(kind: BuiltinKind, now: number, edition?: ContentEdition): DailyItem {
+  return pickDaily(kind, now, [], edition ?? contentEdition(now))!.item;
 }
 
 /** Validasi konten kustom (dipakai form klien & server). Objek kosong = valid. */
@@ -329,8 +375,15 @@ export function splitEmphasis(title: string, emphasis?: string): [string, string
 }
 
 /** Teks siap salin/caption untuk Status WA / Story IG. */
-export function dailyShareText(kind: DailyKind, item: DailyItem, storeName: string, phone?: string | null): string {
-  const rows = [`*${DAILY_KIND_META[kind].kicker}*`, item.body];
+export function dailyShareText(
+  kind: DailyKind,
+  item: DailyItem,
+  storeName: string,
+  phone?: string | null,
+  edition: ContentEdition = 2026,
+): string {
+  const neo = edition === 2027;
+  const rows = [neo ? `⚡ *${kindKicker(kind, edition)}*` : `*${kindKicker(kind, edition)}*`, item.body];
   if (item.steps) rows.push(item.steps.map((s, i) => `${i + 1}. ${s}`).join("\n"));
   if (item.product) {
     const p = item.product;
@@ -342,6 +395,6 @@ export function dailyShareText(kind: DailyKind, item: DailyItem, storeName: stri
     );
     if (p.stock > 0 && p.stock <= 5) rows.push(`⏳ ${stockLabel(p.stock)}`);
   }
-  rows.push("", `${item.cta} — *${storeName}*${phone ? `\nChat WA: ${phone}` : ""}`);
+  rows.push("", `${neo ? "👉 " : ""}${item.cta} — *${storeName}*${phone ? `\n${neo ? "💬 " : ""}Chat WA: ${phone}` : ""}`);
   return rows.join("\n");
 }

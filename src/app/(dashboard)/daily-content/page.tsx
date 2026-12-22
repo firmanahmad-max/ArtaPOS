@@ -2,12 +2,13 @@ import type { Metadata } from "next";
 import { getCurrentUser } from "@/lib/auth/dal";
 import { can } from "@/lib/rbac";
 import { daysFromNow, formatLocalDate } from "@/lib/timezone";
-import { wibDateKey } from "@/lib/daily-content";
+import { contentEdition, wibDateKey } from "@/lib/daily-content";
 import { getDailyContentStats, listDailyContent } from "@/server/daily-content/service";
 import { getReceiptStoreInfo } from "@/server/users/service";
 import { Card } from "@/components/ui/card";
 import { ContentManager } from "./content-manager";
 import { StatsPanel } from "./stats-panel";
+import { Library2027 } from "./library-2027";
 
 export const metadata: Metadata = { title: "Konten Harian" };
 
@@ -22,6 +23,14 @@ export default async function DailyContentPage() {
     getReceiptStoreInfo(user.tenantId),
     getDailyContentStats(user.tenantId, now),
   ]);
+
+  const storyStore = {
+    name: user.tenant.name,
+    logo: store.logo,
+    phone: store.phone,
+    footer: store.address ? store.address.split("\n")[0] : null,
+  };
+  const dateLabel = formatLocalDate(new Date(now), { weekday: "long", day: "numeric", month: "long", year: "numeric" });
 
   return (
     <div className="mx-auto max-w-[1200px] space-y-6">
@@ -41,15 +50,11 @@ export default async function DailyContentPage() {
           items={items}
           uses={stats?.perCustom ?? {}}
           today={wibDateKey(now)}
-          dateLabel={formatLocalDate(new Date(now), { weekday: "long", day: "numeric", month: "long", year: "numeric" })}
-          store={{
-            name: user.tenant.name,
-            logo: store.logo,
-            phone: store.phone,
-            footer: store.address ? store.address.split("\n")[0] : null,
-          }}
+          dateLabel={dateLabel}
+          store={storyStore}
         />
       )}
+      <Library2027 store={storyStore} dateLabel={dateLabel} active={contentEdition(now) === 2027} />
       {stats && <StatsPanel stats={stats} />}
     </div>
   );

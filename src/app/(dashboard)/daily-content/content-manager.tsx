@@ -13,10 +13,12 @@ import {
 import type { DailyContentView } from "@/server/daily-content/service";
 import {
   DAILY_KIND_META,
+  EDITION_2027_START,
   discountPct,
   effectivePrice,
   stockLabel,
   validateDailyItem,
+  type ContentEdition,
   type DailyItem,
   type DailyKind,
 } from "@/lib/daily-content";
@@ -147,6 +149,8 @@ export function ContentManager({
   const [errors, setErrors] = useState<Record<string, string>>({});
   const [toDelete, setToDelete] = useState<DailyContentView | null>(null);
   const [filter, setFilter] = useState<DailyKind | "all">("all");
+  // Tema pratinjau: default sesuai edisi hari ini; bisa dicoba tema 2027 lebih awal.
+  const [look, setLook] = useState<ContentEdition>(today >= EDITION_2027_START ? 2027 : 2026);
 
   const set = <K extends keyof FormState>(k: K, v: FormState[K]) => setForm((f) => (f ? { ...f, [k]: v } : f));
 
@@ -476,9 +480,25 @@ export function ContentManager({
 
           <div className="flex flex-col items-center gap-2">
             <p className="text-xs font-medium text-muted-foreground">Pratinjau gambar</p>
+            <div className="flex gap-0.5 rounded-lg bg-muted p-0.5" role="group" aria-label="Tema gambar">
+              {([2026, 2027] as const).map((e) => (
+                <button
+                  key={e}
+                  type="button"
+                  onClick={() => setLook(e)}
+                  aria-pressed={look === e}
+                  className={cn(
+                    "h-6 rounded-md px-2 text-[11px] font-semibold transition-colors",
+                    look === e ? "bg-card text-foreground shadow-sm" : "text-muted-foreground hover:text-foreground",
+                  )}
+                >
+                  {e === 2026 ? "Klasik" : "Futuristik 2027"}
+                </button>
+              ))}
+            </div>
             <div className="overflow-hidden rounded-[18px] shadow-xl" style={{ width: PREVIEW_W, height: Math.round(STORY_H * SCALE) }} role="img" aria-label="Pratinjau gambar story">
               <div style={{ transform: `scale(${SCALE})`, transformOrigin: "top left", width: STORY_W, height: STORY_H }}>
-                <StoryCanvas kind={form.kind} item={preview} store={store} dateLabel={dateLabel} />
+                <StoryCanvas kind={form.kind} item={preview} store={store} dateLabel={dateLabel} edition={look} serial="TOKO" />
               </div>
             </div>
             {!form.title && <p className="max-w-[220px] text-center text-[11px] text-muted-foreground">Contoh isi — ketik untuk melihat konten Anda.</p>}
