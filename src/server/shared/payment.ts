@@ -1,7 +1,7 @@
 import "server-only";
 
 /**
- * Pola bayar anti klik ganda (servis, rakit PC, piutang):
+ * Pola bayar anti klik ganda (servis, rakit PC, piutang, utang supplier):
  * 1. KUNCI baris dokumen dulu (update kecil) → pembayaran bersamaan antre;
  * 2. baca `paid` SETELAH terkunci, lalu bandingkan dengan `expectedPaid` dari layar.
  * Klik kedua / layar basi selalu membawa angka lama → ditolak.

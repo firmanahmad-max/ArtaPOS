@@ -95,7 +95,7 @@ export async function deletePurchasePaymentAction(
     revalidatePath("/payables");
     return {
       ok: true,
-      message: r.outstanding > 0 ? `Pembayaran dihapus. Sisa utang: ${r.outstanding}.` : "Pembayaran dihapus.",
+      message: r.outstanding > 0 ? `Pembayaran dihapus. Sisa utang: Rp ${r.outstanding.toLocaleString("id-ID")}.` : "Pembayaran dihapus.",
     };
   } catch (e) {
     return { ok: false, message: e instanceof Error ? e.message : "Gagal menghapus pembayaran." };
@@ -104,6 +104,7 @@ export async function deletePurchasePaymentAction(
 
 export async function recordPaymentAction(
   purchaseId: string,
+  expectedPaid: number,
   _prev: FormState,
   formData: FormData,
 ): Promise<FormState> {
@@ -122,13 +123,14 @@ export async function recordPaymentAction(
       user.id,
       purchaseId,
       parsed.data.amount,
+      expectedPaid,
       parsed.data.note || undefined,
     );
     revalidatePath(`/purchasing/${purchaseId}`);
     revalidatePath("/payables");
     return {
       ok: true,
-      message: r.outstanding > 0 ? `Pembayaran tercatat. Sisa utang: ${r.outstanding}.` : "Utang lunas.",
+      message: r.outstanding > 0 ? `Pembayaran tercatat. Sisa utang: Rp ${r.outstanding.toLocaleString("id-ID")}.` : "Utang lunas.",
     };
   } catch (e) {
     return { message: e instanceof Error ? e.message : "Gagal mencatat pembayaran." };

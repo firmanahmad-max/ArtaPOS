@@ -8,8 +8,17 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 
-export function RecordPaymentForm({ purchaseId, outstanding }: { purchaseId: string; outstanding: number }) {
-  const action = recordPaymentAction.bind(null, purchaseId);
+export function RecordPaymentForm({
+  purchaseId,
+  paid,
+  outstanding,
+}: {
+  purchaseId: string;
+  /** Sudah dibayar menurut layar ini (penolak klik ganda). */
+  paid: number;
+  outstanding: number;
+}) {
+  const action = recordPaymentAction.bind(null, purchaseId, paid);
   const [state, formAction, pending] = useActionState(action, undefined);
   const router = useRouter();
   useEffect(() => {

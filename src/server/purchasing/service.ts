@@ -1,5 +1,6 @@
 import "server-only";
 import { moveStock } from "@/server/shared/stock";
+import { assertFreshPaid } from "@/server/shared/payment";
 import { nextDocNumber } from "@/server/shared/numbering";
 import { db } from "@/lib/db";
 import type { PurchaseInput } from "@/lib/validations/purchasing";
@@ -326,6 +327,8 @@ export async function deletePurchase(tenantId: string, userId: string, purchaseI
 /** Hapus satu pembayaran utang (salah input), lalu hitung ulang sisa utang. */
 export async function deletePurchasePayment(tenantId: string, purchaseId: string, paymentId: string) {
   return db.$transaction(async (tx) => {
+    // Kunci pembelian dulu agar hapus & bayar bersamaan antre (lihat shared/payment).
+    await tx.purchase.updateMany({ where: { id: purchaseId, tenantId }, data: { paidAmount: { increment: 0 } } });
     const purchase = await tx.purchase.findFirst({
       where: { id: purchaseId, tenantId },
       select: { id: true, total: true },
@@ -356,14 +359,19 @@ export async function recordPurchasePayment(
   userId: string,
   purchaseId: string,
   amount: number,
+  /** Uang yang sudah dibayar MENURUT LAYAR — beda dari DB = klik ganda / layar basi. */
+  expectedPaid: number,
   note?: string,
 ) {
   return db.$transaction(async (tx) => {
+    // Kunci pembelian dulu agar pembayaran bersamaan antre (lihat shared/payment).
+    await tx.purchase.updateMany({ where: { id: purchaseId, tenantId }, data: { paidAmount: { increment: 0 } } });
     const purchase = await tx.purchase.findFirst({
       where: { id: purchaseId, tenantId },
       select: { id: true, total: true, paidAmount: true },
     });
     if (!purchase) throw new Error("Pembelian tidak ditemukan.");
+    assertFreshPaid(purchase.paidAmount, expectedPaid);
     const outstanding = purchase.total - purchase.paidAmount;
     if (outstanding <= 0) throw new Error("Utang sudah lunas.");
     if (amount > outstanding) throw new Error(`Maksimal pembayaran ${outstanding}.`);

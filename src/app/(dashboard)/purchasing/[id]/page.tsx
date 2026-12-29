@@ -145,7 +145,7 @@ export default async function PurchaseDetailPage({
             <CardTitle>Bayar Utang</CardTitle>
           </CardHeader>
           <CardContent>
-            <RecordPaymentForm purchaseId={purchase.id} outstanding={outstanding} />
+            <RecordPaymentForm purchaseId={purchase.id} paid={purchase.paidAmount} outstanding={outstanding} />
           </CardContent>
         </Card>
       )}
