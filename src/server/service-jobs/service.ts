@@ -1,5 +1,6 @@
 import "server-only";
 import { moveStock } from "@/server/shared/stock";
+import { assertFreshPaid } from "@/server/shared/payment";
 import { nextDocNumber } from "@/server/shared/numbering";
 import { db } from "@/lib/db";
 import { assertPositiveInt, assertNonNegativeInt } from "@/lib/utils";
@@ -409,8 +410,6 @@ export async function updateStatusNote(tenantId: string, ticketId: string, note:
   });
 }
 
-const PAYMENT_STALE = "Pembayaran tiket ini baru saja berubah. Muat ulang halaman, lalu periksa sebelum mencatat lagi.";
-
 const TICKET_PAY_SELECT = {
   id: true,
   number: true,
@@ -569,7 +568,7 @@ export async function recordPayment(
   assertPositiveInt(amount, "Jumlah pembayaran");
   return db.$transaction(async (tx) => {
     const t = await lockTicket(tx, tenantId, ticketId);
-    if (t.paid !== expectedPaid) throw new Error(PAYMENT_STALE);
+    assertFreshPaid(t.paid, expectedPaid);
     const outstanding = t.total - t.paid;
     if (outstanding <= 0) throw new Error("Sudah lunas.");
     if (amount > outstanding) throw new Error(`Maksimal ${outstanding}.`);

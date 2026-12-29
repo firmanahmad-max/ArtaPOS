@@ -194,7 +194,7 @@ export default async function SaleDetailPage({
             <CardTitle>Terima Pembayaran Piutang</CardTitle>
           </CardHeader>
           <CardContent>
-            <ReceivablePaymentForm saleId={sale.id} outstanding={outstanding} />
+            <ReceivablePaymentForm saleId={sale.id} paid={sale.paid} outstanding={outstanding} />
           </CardContent>
         </Card>
       )}

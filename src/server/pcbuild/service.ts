@@ -1,5 +1,6 @@
 import "server-only";
 import { moveStock } from "@/server/shared/stock";
+import { assertFreshPaid } from "@/server/shared/payment";
 import { nextDocNumber } from "@/server/shared/numbering";
 import { db } from "@/lib/db";
 import { assertPositiveInt, assertNonNegativeInt } from "@/lib/utils";
@@ -259,9 +260,17 @@ export async function updateStatus(tenantId: string, buildId: string, status: Bu
   });
 }
 
-export async function recordPayment(tenantId: string, buildId: string, amount: number) {
+export async function recordPayment(
+  tenantId: string,
+  buildId: string,
+  amount: number,
+  /** Uang yang sudah dibayar MENURUT LAYAR — beda dari DB = klik ganda / layar basi. */
+  expectedPaid: number,
+) {
   assertPositiveInt(amount, "Jumlah pembayaran");
   return db.$transaction(async (tx) => {
+    // Kunci baris rakitan dulu agar pembayaran bersamaan antre (lihat shared/payment).
+    await tx.pcBuild.updateMany({ where: { id: buildId, tenantId }, data: { updatedAt: new Date() } });
     const b = await tx.pcBuild.findFirst({
       where: { id: buildId, tenantId },
       select: {
@@ -274,6 +283,7 @@ export async function recordPayment(tenantId: string, buildId: string, amount: n
       },
     });
     if (!b) throw new Error("Rakitan tidak ditemukan.");
+    assertFreshPaid(b.paid, expectedPaid);
     const outstanding = b.total - b.paid;
     if (outstanding <= 0) throw new Error("Sudah lunas.");
     if (amount > outstanding) throw new Error(`Maksimal ${outstanding}.`);

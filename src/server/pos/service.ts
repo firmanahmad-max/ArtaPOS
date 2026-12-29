@@ -1,5 +1,6 @@
 import "server-only";
 import { moveStock } from "@/server/shared/stock";
+import { assertFreshPaid } from "@/server/shared/payment";
 import { db } from "@/lib/db";
 import type { Prisma } from "@/generated/prisma/client";
 import { nextDocNumber } from "@/server/shared/numbering";
@@ -248,9 +249,13 @@ export async function recordSalePayment(
   userId: string,
   saleId: string,
   amount: number,
+  /** Uang yang sudah dibayar MENURUT LAYAR — beda dari DB = klik ganda / layar basi. */
+  expectedPaid: number,
   note?: string,
 ) {
   return db.$transaction(async (tx) => {
+    // Kunci baris penjualan dulu agar pembayaran bersamaan antre (lihat shared/payment).
+    await tx.sale.updateMany({ where: { id: saleId, tenantId }, data: { paid: { increment: 0 } } });
     const sale = await tx.sale.findFirst({
       where: { id: saleId, tenantId, status: "COMPLETED" },
       select: {
@@ -264,6 +269,7 @@ export async function recordSalePayment(
       },
     });
     if (!sale) throw new Error("Penjualan tidak ditemukan.");
+    assertFreshPaid(sale.paid, expectedPaid);
     const outstanding = sale.total - sale.paid;
     if (outstanding <= 0) throw new Error("Piutang sudah lunas.");
     if (amount > outstanding) throw new Error(`Maksimal pembayaran ${outstanding}.`);

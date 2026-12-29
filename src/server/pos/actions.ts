@@ -103,6 +103,7 @@ export async function createReturnAction(
 /** Catat pembayaran piutang penjualan kredit. */
 export async function recordSalePaymentAction(
   saleId: string,
+  expectedPaid: number,
   _prev: FormState,
   formData: FormData,
 ): Promise<FormState> {
@@ -121,13 +122,14 @@ export async function recordSalePaymentAction(
       user.id,
       saleId,
       parsed.data.amount,
+      expectedPaid,
       parsed.data.note || undefined,
     );
     revalidatePath(`/sales/${saleId}`);
     revalidatePath("/receivables");
     return {
       ok: true,
-      message: r.outstanding > 0 ? `Pembayaran tercatat. Sisa piutang: ${r.outstanding}.` : "Piutang lunas.",
+      message: r.outstanding > 0 ? `Pembayaran tercatat. Sisa piutang: Rp ${r.outstanding.toLocaleString("id-ID")}.` : "Piutang lunas.",
     };
   } catch (e) {
     return { message: e instanceof Error ? e.message : "Gagal mencatat pembayaran." };

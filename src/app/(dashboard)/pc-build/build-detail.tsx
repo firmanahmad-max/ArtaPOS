@@ -258,7 +258,7 @@ export function BuildDetail({
                 <label className="text-xs text-muted-foreground">Terima pembayaran (maks {outstanding.toLocaleString("id-ID")})</label>
                 <Input type="number" min="1" max={outstanding} value={payAmount || ""} onChange={(e) => setPayAmount(Math.max(0, Number(e.target.value)))} placeholder="0" />
               </div>
-              <Button disabled={pending || payAmount <= 0} onClick={() => { run(() => recordBuildPaymentAction(build.id, payAmount)); setPayAmount(0); }}>
+              <Button disabled={pending || payAmount <= 0} onClick={() => { run(() => recordBuildPaymentAction(build.id, payAmount, build.paid)); setPayAmount(0); }}>
                 <HandCoins /> Terima
               </Button>
             </div>

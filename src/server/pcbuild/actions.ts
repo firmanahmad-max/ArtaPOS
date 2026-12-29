@@ -133,14 +133,14 @@ export async function updateBuildStatusAction(buildId: string, status: BuildStat
   }
 }
 
-export async function recordBuildPaymentAction(buildId: string, amount: number): Promise<Result> {
+export async function recordBuildPaymentAction(buildId: string, amount: number, expectedPaid: number): Promise<Result> {
   const { user, allowed } = await ctx();
   if (!allowed) return { ok: false, message: NO_PERM };
   try {
-    const r = await svc.recordPayment(user.tenantId, buildId, amount);
+    const r = await svc.recordPayment(user.tenantId, buildId, amount, expectedPaid);
     revalidatePath(`/pc-build/${buildId}`);
     revalidateReports();
-    return { ok: true, message: r.outstanding > 0 ? `Sisa: ${r.outstanding}` : "Lunas." };
+    return { ok: true, message: r.outstanding > 0 ? `Sisa: Rp ${r.outstanding.toLocaleString("id-ID")}` : "Lunas." };
   } catch (e) {
     return { ok: false, message: e instanceof Error ? e.message : "Gagal." };
   }
