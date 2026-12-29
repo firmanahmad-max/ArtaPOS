@@ -212,6 +212,7 @@ export async function recordServicePaymentAction(
   ticketId: string,
   amount: number,
   method: string,
+  expectedPaid: number,
 ): Promise<Result> {
   const u = await guard();
   if (!u) return { ok: false, message: NO_PERM };
@@ -220,13 +221,58 @@ export async function recordServicePaymentAction(
   }
   const user = await getCurrentUser();
   try {
-    const r = await svc.recordPayment(user.tenantId, user.id, ticketId, amount, method as PaymentMethodVal);
+    const r = await svc.recordPayment(user.tenantId, user.id, ticketId, amount, method as PaymentMethodVal, expectedPaid);
     revalidatePath(`/service/${ticketId}`);
     revalidateReports();
-    return { ok: true, message: r.outstanding > 0 ? `Sisa: ${r.outstanding}` : "Lunas." };
+    return { ok: true, message: r.outstanding > 0 ? `Sisa: Rp ${r.outstanding.toLocaleString("id-ID")}` : "Lunas." };
   } catch (e) {
     return { ok: false, message: e instanceof Error ? e.message : "Gagal." };
   }
+}
+
+/** Koreksi uang mengubah laporan → khusus yang boleh melihat Keuangan (Pemilik/Admin). */
+async function correctPayment(
+  ticketId: string,
+  fn: (user: { id: string; tenantId: string }) => Promise<string>,
+): Promise<Result> {
+  const user = await getCurrentUser();
+  if (!can(user.role, "service.manage") || !can(user.role, "finance.view")) {
+    return { ok: false, message: "Koreksi pembayaran hanya bisa dilakukan Pemilik atau Admin." };
+  }
+  try {
+    const message = await fn(user);
+    revalidatePath(`/service/${ticketId}`);
+    revalidatePath("/service");
+    revalidatePath("/customers", "layout"); // poin bisa ikut berubah
+    revalidateReports();
+    return { ok: true, message };
+  } catch (e) {
+    return { ok: false, message: e instanceof Error ? e.message : "Gagal." };
+  }
+}
+
+export async function voidServicePaymentAction(ticketId: string, paymentId: string, reason: string): Promise<Result> {
+  return correctPayment(ticketId, async (u) => {
+    await svc.voidPayment(u.tenantId, u.id, ticketId, paymentId, String(reason ?? ""));
+    return "Catatan pembayaran dibatalkan.";
+  });
+}
+
+export async function refundServicePaymentAction(ticketId: string, amount: number, method: string): Promise<Result> {
+  if (!PAYMENT_METHODS.includes(method as PaymentMethodVal) || method === "CREDIT") {
+    return { ok: false, message: "Metode pengembalian tidak valid." };
+  }
+  return correctPayment(ticketId, async (u) => {
+    await svc.refundPayment(u.tenantId, u.id, ticketId, amount, method as PaymentMethodVal);
+    return "Pengembalian dana dicatat hari ini.";
+  });
+}
+
+export async function setCancelKeepPaidAction(ticketId: string, keep: boolean): Promise<Result> {
+  return correctPayment(ticketId, async (u) => {
+    await svc.setCancelKeepPaid(u.tenantId, ticketId, keep === true);
+    return keep ? "Dicatat: uang tetap diterima toko." : "Keputusan dicabut.";
+  });
 }
 
 /** Tukar poin pelanggan tiket ini sebagai potongan. */

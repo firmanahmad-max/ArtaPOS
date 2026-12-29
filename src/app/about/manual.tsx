@@ -282,6 +282,7 @@ const SECTIONS: Section[] = [
       "Ubah status alur: Diterima → Dikerjakan → Tunggu Sparepart → Selesai → Diserahkan.",
       "Tambah sparepart (memotong stok) & biaya jasa; unggah foto kondisi; catat pembayaran (tunai/transfer/QRIS/kredit).",
       "Tombol 'Beri tahu via WhatsApp' mengirim update status + tautan lacak ke pelanggan.",
+      "Koreksi pembayaran (Pemilik/Admin) ada di kartu Biaya → Riwayat pembayaran. Salah catat: tekan Batalkan, laporan di tanggal itu ikut terkoreksi. Uang benar-benar dikembalikan: Catat pengembalian, pendapatan berkurang di hari pengembalian. Tiket batal: pilih dikembalikan atau tetap diterima toko (mis. biaya cek).",
     ],
     example: "Servis 'Laptop overheat' → ganti pasta (jasa Rp 100.000) → status Selesai → kirim WA ke pelanggan agar diambil.",
   },
@@ -382,6 +383,8 @@ const SECTIONS: Section[] = [
     steps: [
       "Catat Biaya: kategori (Sewa/Listrik/Gaji/…), keterangan, jumlah, tanggal.",
       "Pilih periode: Hari Ini / Bulan Ini / Bulan Lalu / Tahun Ini — lihat pendapatan, laba kotor, laba bersih, biaya.",
+      "Servis tampil dalam dua baris: \"Jasa servis\" (ongkos kerja) dan \"Penjualan sparepart servis\" (harga jual sparepart yang dipakai). Modalnya ada di baris Modal sparepart servis.",
+      "Muncul \"tiket servis perlu dicek\"? Artinya ada uang di tiket batal, lebih bayar, atau tercatat ganda. Buka tiketnya untuk memutuskan.",
       "Kartu Perbandingan menampilkan perubahan terhadap periode sebelumnya (naik/turun).",
       "Kirim ringkasan ke WhatsApp (pemilik/grup) atau salin teksnya.",
       "Laporan WhatsApp Terjadwal: atur di Pengaturan → Laporan WhatsApp Terjadwal — Harian (jam bisa dipilih, default 21.00 WIB), Mingguan (Senin 07.00, minggu lalu vs minggu sebelumnya + terlaris) & Bulanan (tgl 1 07.00, bulan lalu vs bulan sebelumnya), plus No. WA penerima.",

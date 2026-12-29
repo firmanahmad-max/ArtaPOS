@@ -75,6 +75,15 @@ export default async function TicketDetailPage({
           total: ticket.total,
           paid: ticket.paid,
           paymentMethod: ticket.paymentMethod,
+          cancelKeepPaid: ticket.cancelKeepPaid,
+          payments: ticket.payments.map((p) => ({
+            id: p.id,
+            amount: p.amount,
+            method: p.method,
+            createdAt: p.createdAt.toISOString(),
+            voidedAt: p.voidedAt?.toISOString() ?? null,
+            voidReason: p.voidReason,
+          })),
           items: ticket.items.map((i) => ({
             id: i.id,
             name: i.name,
@@ -90,6 +99,7 @@ export default async function TicketDetailPage({
         customerPhone={ticket.customerPhone}
         storeName={user.tenant.name}
         track={track}
+        canCorrect={can(user.role, "finance.view")}
         review={review ? { rating: review.rating, requested: !!review.requestedAt } : null}
         points={await jobLoyaltyInfo(user.tenantId, ticket.customerId, { serviceTicketId: ticket.id }, ticket)}
         catalog={(await listCatalog(user.tenantId, true).catch(() => [])).map((c) => ({

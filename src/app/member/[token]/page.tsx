@@ -453,7 +453,7 @@ export default async function MemberPortalPage({
               {data.pointEntries.map((e) => (
                 <li key={e.id} className="flex items-center gap-3 py-2">
                   <div className="min-w-0 flex-1">
-                    <p>{e.type === "REDEEM" && e.points > 0 ? "Pengembalian poin" : POINT_LABEL[e.type] ?? e.type}</p>
+                    <p>{e.type === "REDEEM" && e.points > 0 ? "Pengembalian poin" : e.type === "EARN" && e.points < 0 ? "Koreksi poin" : POINT_LABEL[e.type] ?? e.type}</p>
                     <p className="truncate text-xs text-muted-foreground">
                       {D(e.createdAt)}{e.note ? ` · ${e.note}` : ""}
                     </p>

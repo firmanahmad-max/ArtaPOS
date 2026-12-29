@@ -48,7 +48,7 @@ export async function serviceTrend(tenantId: string, days = 14) {
   const { y, m, d } = localParts();
   const start = startOfDay(y, m, d - (days - 1));
   const payments = await db.servicePayment.findMany({
-    where: { tenantId, createdAt: { gte: start } },
+    where: { tenantId, createdAt: { gte: start }, voidedAt: null },
     select: { amount: true, createdAt: true },
   });
 

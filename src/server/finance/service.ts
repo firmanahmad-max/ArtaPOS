@@ -1,6 +1,7 @@
 import "server-only";
 import { db } from "@/lib/db";
 import { localParts, startOfDay, formatLocalDate } from "@/lib/timezone";
+import { summarizeServicePayments } from "@/lib/service-payment";
 import type { ExpenseInput, ReportPeriod } from "@/lib/validations/finance";
 
 /** Service Keuangan — biaya + agregasi laporan. Ter-scope tenantId. */
@@ -82,6 +83,8 @@ export interface FinanceReport {
   salesGrossProfit: number;
   salesCount: number;
   serviceRevenue: number;
+  /** Ongkos jasa saja = serviceRevenue − servicePartsRevenue. */
+  serviceLaborRevenue: number;
   /** Bagian pendapatan servis yang berasal dari sparepart (stok keluar). */
   servicePartsRevenue: number;
   /** Modal sparepart yang terpakai di servis. */
@@ -179,9 +182,10 @@ export async function computeReport(
     }),
     // Servis: BASIS KAS — diakui per PEMBAYARAN (tanggal uang diterima), bukan
     // saat selesai/diserahkan. HPP & bagian sparepart dialokasikan proporsional
-    // terhadap porsi tiket yang dibayar.
+    // terhadap porsi tiket yang dibayar. Pembayaran yang DIBATALKAN (salah catat)
+    // tidak dihitung; pengembalian dana = baris negatif pada tanggal dikembalikan.
     db.servicePayment.findMany({
-      where: { tenantId, createdAt: range },
+      where: { tenantId, createdAt: range, voidedAt: null },
       select: {
         amount: true,
         ticketId: true,
@@ -225,29 +229,13 @@ export async function computeReport(
   const buildItems = builds.flatMap((b) => b.items);
   const buildCogs = stockCogs(buildItems);
 
-  // Servis (basis kas): akumulasi per pembayaran, alokasi HPP & sparepart
-  // proporsional terhadap porsi tiket yang dibayar.
+  // Dipakai Rakit PC di bawah: nilai komponen yang mengambil stok.
   const partsRevenue = (items: { productId: string | null; subtotal: number }[]) =>
     items.reduce((s, i) => s + (i.productId ? i.subtotal : 0), 0);
-  let serviceRevenue = 0;
-  let serviceCogs = 0;
-  let servicePartsRevenue = 0;
-  const paidServiceTickets = new Set<string>();
-  for (const p of servicePayments) {
-    serviceRevenue += p.amount;
-    paidServiceTickets.add(p.ticketId);
-    const total = p.ticket.total;
-    // HPP diakui proporsional thd PORSI DIBAYAR (denominator = total terdiskon)
-    // agar mencapai 100% biaya saat lunas.
-    const cogsRatio = total > 0 ? p.amount / total : 0;
-    serviceCogs += Math.round(stockCogs(p.ticket.items) * cogsRatio);
-    // Bagian sparepart = porsi dari NILAI KOTOR (sebelum diskon) → tak pernah
-    // melebihi pendapatan yang ditagih walau ada diskon tiket. Tanpa diskon,
-    // gross = total sehingga rasionya identik dengan sebelumnya.
-    const gross = total + p.ticket.discount + p.ticket.pointsDiscount; // potongan poin = diskon
-    const revRatio = gross > 0 ? p.amount / gross : 0;
-    servicePartsRevenue += Math.round(partsRevenue(p.ticket.items) * revRatio);
-  }
+  // Servis (basis kas): pecah jasa vs sparepart + HPP, aturan murni di lib.
+  const service = summarizeServicePayments(servicePayments);
+  const serviceRevenue = service.revenue;
+  const serviceCogs = service.cogs;
 
   // Kurangi retur: uang yang dikembalikan menurunkan omzet, dan modal barang
   // yang kembali ke gudang menurunkan HPP.
@@ -288,9 +276,10 @@ export async function computeReport(
     salesGrossProfit,
     salesCount: sales.length,
     serviceRevenue,
-    servicePartsRevenue,
+    serviceLaborRevenue: service.laborRevenue,
+    servicePartsRevenue: service.partsRevenue,
     serviceCogs,
-    serviceCount: paidServiceTickets.size,
+    serviceCount: service.count,
     buildRevenue,
     buildPartsRevenue,
     buildCogs,

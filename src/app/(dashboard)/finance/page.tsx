@@ -1,9 +1,11 @@
 import type { Metadata } from "next";
 import Link from "next/link";
-import { Wallet, TrendingUp, LineChart, Receipt, ArrowUpRight, ArrowDownRight, Minus, Sparkles, PieChart, Percent } from "lucide-react";
+import { AlertTriangle, Wallet, TrendingUp, LineChart, Receipt, ArrowUpRight, ArrowDownRight, Minus, Sparkles, PieChart, Percent } from "lucide-react";
 import { getCurrentUser } from "@/lib/auth/dal";
 import { can } from "@/lib/rbac";
 import { getFinanceComparison, getExpenseBreakdown } from "@/server/finance/service";
+import { listPaymentIssues } from "@/server/service-jobs/service";
+import { PAYMENT_ISSUE_LABEL } from "@/lib/service-payment";
 import { buildReportText } from "@/lib/whatsapp";
 import { formatRupiah } from "@/lib/utils";
 import type { ReportPeriod } from "@/lib/validations/finance";
@@ -120,20 +122,18 @@ export default async function FinancePage({
     );
   }
   const { current: report, previous } = comparison;
+  // Uang servis yang masih terhitung tapi perlu diputuskan (tiket batal, lebih bayar, ganda).
+  const paymentIssues = await listPaymentIssues(user.tenantId).catch(() => []);
   const reportText = buildReportText(user.tenant.name, report);
 
   const rows = [
     { label: "Penjualan (omzet)", value: report.salesRevenue, hint: `${report.salesCount} transaksi` },
     { label: "HPP (modal terjual)", value: -report.salesCogs },
     { label: "Laba kotor penjualan", value: report.salesGrossProfit, strong: true },
-    {
-      label: "Pendapatan servis",
-      value: report.serviceRevenue,
-      hint:
-        report.servicePartsRevenue > 0
-          ? `${report.serviceCount} tiket · termasuk sparepart ${formatRupiah(report.servicePartsRevenue)}`
-          : `${report.serviceCount} tiket`,
-    },
+    { label: "Jasa servis", value: report.serviceLaborRevenue, hint: `${report.serviceCount} tiket` },
+    ...(report.servicePartsRevenue !== 0
+      ? [{ label: "Penjualan sparepart servis", value: report.servicePartsRevenue }]
+      : []),
     ...(report.serviceCogs > 0
       ? [{ label: "Modal sparepart servis", value: -report.serviceCogs }]
       : []),
@@ -174,7 +174,7 @@ export default async function FinancePage({
   const marginOf = (profit: number, rev: number) => (rev > 0 ? Math.round((profit / rev) * 100) : null);
   const sources = [
     { key: "Penjualan", rev: report.salesRevenue, profit: report.salesGrossProfit, bar: "bg-primary" },
-    { key: "Jasa Servis", rev: report.serviceRevenue, profit: report.serviceRevenue - report.serviceCogs, bar: "bg-amber-500" },
+    { key: "Servis + sparepart", rev: report.serviceRevenue, profit: report.serviceRevenue - report.serviceCogs, bar: "bg-amber-500" },
     { key: "Rakit PC", rev: report.buildRevenue, profit: report.buildRevenue - report.buildCogs, bar: "bg-sky-500" },
   ].map((s) => ({
     ...s,
@@ -251,6 +251,38 @@ export default async function FinancePage({
           </Link>
         ))}
       </div>
+
+      {paymentIssues.length > 0 && (
+        <Card className="border-amber-500/50 bg-amber-500/5">
+          <CardHeader>
+            <CardTitle className="flex items-center gap-2 text-base">
+              <AlertTriangle className="size-4 text-amber-500" /> {paymentIssues.length} tiket servis perlu dicek
+            </CardTitle>
+            <CardDescription>
+              Uang ini masih terhitung sebagai pendapatan di tanggal pembayarannya. Buka tiketnya untuk membatalkan,
+              mengembalikan, atau menetapkan uangnya tetap diterima toko.
+            </CardDescription>
+          </CardHeader>
+          <CardContent className="space-y-1 text-sm">
+            {paymentIssues.slice(0, 10).map((t) => (
+              <Link
+                key={t.id}
+                href={`/service/${t.id}`}
+                className="flex justify-between gap-3 rounded-md px-2 py-1.5 hover:bg-muted"
+              >
+                <span>
+                  <span className="font-medium">{t.number}</span>
+                  <span className="text-muted-foreground"> · {PAYMENT_ISSUE_LABEL[t.kind]}</span>
+                </span>
+                <span className="font-mono tabular-nums">{formatRupiah(t.amount)}</span>
+              </Link>
+            ))}
+            {paymentIssues.length > 10 && (
+              <p className="px-2 text-xs text-muted-foreground">dan {paymentIssues.length - 10} tiket lainnya.</p>
+            )}
+          </CardContent>
+        </Card>
+      )}
 
       {/* Ringkasan KPI — 2 kolom (2×2) agar nominal besar + chip delta tak terpotong.
           Kartu penuh 4-kolom hanya di layar sangat lebar (≥1536px). */}

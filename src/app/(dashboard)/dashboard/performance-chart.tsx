@@ -78,7 +78,7 @@ export function PerformanceChart({ rows }: { rows: PerfRow[] }) {
       >
         {data.map((d, i) => {
           const isToday = i === data.length - 1;
-          const h = (n: number) => `${(n / max) * 100}%`;
+          const h = (n: number) => `${(Math.max(0, n) / max) * 100}%`; // pengembalian dana bisa minus
           return (
             <div
               key={d.key}

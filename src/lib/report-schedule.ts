@@ -132,6 +132,8 @@ export interface ReportFigures {
   salesGrossProfit: number;
   salesCount: number;
   serviceRevenue: number;
+  /** Bagian pendapatan servis dari sparepart (sisanya ongkos jasa). */
+  servicePartsRevenue: number;
   serviceCount: number;
   buildRevenue: number;
   buildCount: number;
@@ -185,6 +187,8 @@ export function buildScheduledReportText(r: ReportTextInput): string {
   rows.push(`🛒 Penjualan: ${rupiah(c.salesRevenue)} · ${c.salesCount} transaksi${deltaText(c.salesRevenue, p?.salesRevenue)}`);
   rows.push(`   • Laba kotor: ${rupiah(c.salesGrossProfit)}`);
   rows.push(`🔧 Servis: ${rupiah(c.serviceRevenue)} · ${c.serviceCount} tiket${deltaText(c.serviceRevenue, p?.serviceRevenue)}`);
+  if (c.servicePartsRevenue > 0)
+    rows.push(`   • Jasa: ${rupiah(c.serviceRevenue - c.servicePartsRevenue)} · Sparepart: ${rupiah(c.servicePartsRevenue)}`);
   if (c.buildCount > 0 || (p && p.buildCount > 0))
     rows.push(`🖥️ Rakit PC: ${rupiah(c.buildRevenue)} · ${c.buildCount} rakitan`);
   rows.push(`📦 Pembelian stok: ${rupiah(c.purchaseTotal)}`);

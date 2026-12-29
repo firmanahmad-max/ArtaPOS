@@ -7,7 +7,8 @@ import type { Prisma } from "@/generated/prisma/client";
 import type { ServiceStatus, PaymentMethod } from "@/generated/prisma/enums";
 import type { ServiceTicketInput } from "@/lib/validations/service";
 import { earnedPointsTarget, jobEligibleRupiah } from "@/lib/loyalty";
-import { awardPointsUpTo, loadLoyalty, redeemPointsOnJob, refundRedeemedOnJob } from "@/server/loyalty/service";
+import { paymentIssue, paymentStatusOf, refundError, voidError, type PaymentIssue } from "@/lib/service-payment";
+import { awardPointsUpTo, loadLoyalty, redeemPointsOnJob, reducePointsTo, refundRedeemedOnJob } from "@/server/loyalty/service";
 import { rewardReferralForDoc } from "@/server/referrals/service";
 import { matchOrCreateCustomer } from "@/server/customers/service";
 
@@ -35,6 +36,7 @@ export function getTicket(tenantId: string, id: string) {
     where: { id, tenantId },
     include: {
       items: { orderBy: { id: "asc" } },
+      payments: { orderBy: { createdAt: "asc" } },
       photos: { orderBy: { createdAt: "asc" }, select: { id: true, dataUrl: true, caption: true, createdAt: true } },
     },
   });
@@ -163,7 +165,7 @@ async function recompute(tx: Prisma.TransactionClient, ticketId: string) {
   // (updateDiscount) sehingga di sini cukup pakai nilai tersimpan.
   // Potongan dari TUKAR POIN juga mengurangi total (bukan pembayaran).
   const total = Math.max(0, gross - t.discount - t.pointsDiscount);
-  const paymentStatus = t.paid >= total && total > 0 ? "PAID" : t.paid > 0 ? "PARTIAL" : "UNPAID";
+  const paymentStatus = paymentStatusOf(total, t.paid);
   await tx.serviceTicket.update({
     where: { id: ticketId },
     data: { partsCost, total, paymentStatus },
@@ -383,6 +385,8 @@ export async function updateStatus(tenantId: string, ticketId: string, status: S
     where: { id: ticketId },
     data: {
       status,
+      // Keputusan uang tiket batal hanya berlaku selama tiketnya batal.
+      ...(status !== "CANCELLED" ? { cancelKeepPaid: false } : {}),
       ...(diagnosis !== undefined ? { diagnosis: diagnosis || null } : {}),
       ...(phaseChanged ? { statusNote: null, statusNoteAt: null } : {}),
       completedAt,
@@ -405,58 +409,182 @@ export async function updateStatusNote(tenantId: string, ticketId: string, note:
   });
 }
 
-export async function recordPayment(
+const PAYMENT_STALE = "Pembayaran tiket ini baru saja berubah. Muat ulang halaman, lalu periksa sebelum mencatat lagi.";
+
+const TICKET_PAY_SELECT = {
+  id: true,
+  number: true,
+  status: true,
+  total: true,
+  paid: true,
+  cancelKeepPaid: true,
+  customerId: true,
+  laborCost: true,
+  items: { select: { subtotal: true, isPart: true } },
+} as const;
+
+type PayTicket = Prisma.ServiceTicketGetPayload<{ select: typeof TICKET_PAY_SELECT }>;
+
+/** Samakan poin tiket dengan uang yang tersisa: beri kekurangannya / tarik kelebihannya. */
+async function syncTicketPoints(tx: Prisma.TransactionClient, tenantId: string, t: PayTicket, paid: number) {
+  if (!t.customerId) return;
+  const cfg = await loadLoyalty(tx, tenantId);
+  if (!cfg.started) return;
+  const { labor, parts } = laborAndParts(t);
+  const target = earnedPointsTarget(
+    jobEligibleRupiah({ labor, parts, total: t.total, multiplier: cfg.serviceMultiplier ?? 2 }),
+    t.total,
+    paid,
+  );
+  const base = { tenantId, customerId: t.customerId, target, ref: { serviceTicketId: t.id } };
+  if (paid > t.paid) await awardPointsUpTo(tx, { ...base, note: `Servis ${t.number}` });
+  else await reducePointsTo(tx, { ...base, startAt: cfg.startAt, note: `Koreksi pembayaran servis ${t.number}` });
+}
+
+/** Total catatan pembayaran yang berlaku (sumber kebenaran uang di tiket). */
+async function ledgerOf(tx: Prisma.TransactionClient, tenantId: string, ticketId: string) {
+  const agg = await tx.servicePayment.aggregate({ where: { tenantId, ticketId, voidedAt: null }, _sum: { amount: true } });
+  return agg._sum.amount ?? 0;
+}
+
+/**
+ * KUNCI baris tiket lalu baca isinya. Semua perubahan uang satu tiket antre di sini
+ * sampai transaksi sebelumnya selesai, jadi dua klik/dua layar yang bersamaan tak
+ * pernah menghitung dari angka lama.
+ */
+async function lockTicket(tx: Prisma.TransactionClient, tenantId: string, ticketId: string): Promise<PayTicket> {
+  const r = await tx.serviceTicket.updateMany({ where: { id: ticketId, tenantId }, data: { updatedAt: new Date() } });
+  const t =
+    r.count === 1
+      ? await tx.serviceTicket.findFirst({ where: { id: ticketId, tenantId }, select: TICKET_PAY_SELECT })
+      : null;
+  if (!t) throw new Error("Tiket tidak ditemukan.");
+  return t;
+}
+
+function setPaid(
+  tx: Prisma.TransactionClient,
+  t: PayTicket,
+  paid: number,
+  extra: Prisma.ServiceTicketUpdateInput = {},
+) {
+  return tx.serviceTicket.update({
+    where: { id: t.id },
+    data: { paid, paymentStatus: paymentStatusOf(t.total, paid), ...extra },
+  });
+}
+
+/**
+ * Batalkan pembayaran yang SALAH CATAT: tak dihitung lagi di tanggal aslinya. Uang di
+ * tiket disamakan dengan catatan yang tersisa, jadi sekaligus membereskan catatan ganda.
+ */
+export async function voidPayment(tenantId: string, userId: string, ticketId: string, paymentId: string, reason: string) {
+  return db.$transaction(async (tx) => {
+    const t = await lockTicket(tx, tenantId, ticketId);
+    const p = await tx.servicePayment.findFirst({ where: { id: paymentId, ticketId: t.id, tenantId, voidedAt: null } });
+    if (!p) throw new Error("Pembayaran tidak ditemukan atau sudah dibatalkan.");
+    const ledger = await ledgerOf(tx, tenantId, t.id);
+    const err = voidError({ amount: p.amount, reason }, ledger);
+    if (err) throw new Error(err);
+    const paid = ledger - p.amount;
+    await setPaid(tx, t, paid);
+    await tx.servicePayment.update({
+      where: { id: p.id },
+      data: { voidedAt: new Date(), voidedById: userId, voidReason: reason.trim() },
+    });
+    await syncTicketPoints(tx, tenantId, t, paid);
+    return { paid };
+  });
+}
+
+/** Catat pengembalian dana (uang nyata keluar HARI INI) untuk tiket batal / lebih bayar. */
+export async function refundPayment(
   tenantId: string,
   userId: string,
   ticketId: string,
   amount: number,
   method: PaymentMethod,
 ) {
+  return db.$transaction(async (tx) => {
+    const t = await lockTicket(tx, tenantId, ticketId);
+    const issue = paymentIssue({ ...t, ledger: await ledgerOf(tx, tenantId, t.id) });
+    if (issue?.kind === "DUPLICATE") throw new Error("Batalkan dulu catatan pembayaran yang ganda.");
+    if (!issue) throw new Error("Tidak ada uang yang perlu dikembalikan di tiket ini.");
+    const err = refundError(amount, issue.amount);
+    if (err) throw new Error(err);
+    const paid = t.paid - amount;
+    await setPaid(tx, t, paid);
+    await tx.servicePayment.create({
+      data: { tenantId, ticketId: t.id, amount: -amount, method, note: "Pengembalian dana", createdById: userId },
+    });
+    await syncTicketPoints(tx, tenantId, t, paid);
+    return { paid };
+  });
+}
+
+/** Putuskan uang tiket BATAL tetap diterima toko (mis. biaya cek), atau cabut keputusan itu. */
+export async function setCancelKeepPaid(tenantId: string, ticketId: string, keep: boolean) {
+  const r = await db.serviceTicket.updateMany({
+    where: { id: ticketId, tenantId, status: "CANCELLED", paid: { gt: 0 } },
+    data: { cancelKeepPaid: keep },
+  });
+  if (r.count !== 1) throw new Error("Hanya untuk tiket batal yang sudah menerima uang.");
+}
+
+export interface TicketPaymentIssue extends PaymentIssue {
+  id: string;
+  number: string;
+}
+
+/** Tiket yang uangnya perlu diputuskan (batal / lebih bayar / tercatat ganda). */
+export async function listPaymentIssues(tenantId: string): Promise<TicketPaymentIssue[]> {
+  const rows = await db.serviceTicket.findMany({
+    where: { tenantId, payments: { some: { voidedAt: null } } },
+    select: {
+      id: true,
+      number: true,
+      status: true,
+      total: true,
+      paid: true,
+      cancelKeepPaid: true,
+      payments: { where: { voidedAt: null }, select: { amount: true } },
+    },
+    orderBy: { createdAt: "desc" },
+  });
+  return rows.flatMap((t) => {
+    const issue = paymentIssue({ ...t, ledger: t.payments.reduce((s, p) => s + p.amount, 0) });
+    return issue ? [{ id: t.id, number: t.number, ...issue }] : [];
+  });
+}
+
+export async function recordPayment(
+  tenantId: string,
+  userId: string,
+  ticketId: string,
+  amount: number,
+  method: PaymentMethod,
+  /** Uang yang sudah dibayar MENURUT LAYAR kasir — beda dari DB = klik ganda / layar basi. */
+  expectedPaid: number,
+) {
   assertPositiveInt(amount, "Jumlah pembayaran");
   return db.$transaction(async (tx) => {
-    const t = await tx.serviceTicket.findFirst({
-      where: { id: ticketId, tenantId },
-      select: {
-        id: true,
-        number: true,
-        total: true,
-        paid: true,
-        customerId: true,
-        laborCost: true,
-        items: { select: { subtotal: true, isPart: true } },
-      },
-    });
-    if (!t) throw new Error("Tiket tidak ditemukan.");
+    const t = await lockTicket(tx, tenantId, ticketId);
+    if (t.paid !== expectedPaid) throw new Error(PAYMENT_STALE);
     const outstanding = t.total - t.paid;
     if (outstanding <= 0) throw new Error("Sudah lunas.");
     if (amount > outstanding) throw new Error(`Maksimal ${outstanding}.`);
     const newPaid = t.paid + amount;
-    await tx.serviceTicket.update({
-      where: { id: t.id },
-      data: { paid: newPaid, paymentStatus: newPaid >= t.total ? "PAID" : "PARTIAL", paymentMethod: method },
+    await setPaid(tx, t, newPaid, {
+      paymentMethod: method,
+      // Uang yang sengaja diterima SETELAH batal (mis. biaya cek) = keputusan menyimpan.
+      ...(t.status === "CANCELLED" && t.paid === 0 ? { cancelKeepPaid: true } : {}),
     });
     // Catat pembayaran ber-tanggal → pendapatan servis diakui pada tanggal ini.
     await tx.servicePayment.create({
       data: { tenantId, ticketId: t.id, amount, method, createdById: userId },
     });
     // Poin servis per PEMBAYARAN (basis kas): jasa × pengali, sparepart × 1.
-    if (t.customerId) {
-      const cfg = await loadLoyalty(tx, tenantId);
-      if (cfg.started) {
-        const { labor, parts } = laborAndParts(t);
-        await awardPointsUpTo(tx, {
-          tenantId,
-          customerId: t.customerId,
-          target: earnedPointsTarget(
-            jobEligibleRupiah({ labor, parts, total: t.total, multiplier: cfg.serviceMultiplier ?? 2 }),
-            t.total,
-            newPaid,
-          ),
-          ref: { serviceTicketId: t.id },
-          note: `Servis ${t.number}`,
-        });
-      }
-    }
+    await syncTicketPoints(tx, tenantId, t, newPaid);
     return { paid: newPaid, outstanding: t.total - newPaid };
   }).then(async (r) => {
     if (r.outstanding <= 0) await rewardReferralForDoc(tenantId, { serviceTicketId: ticketId });

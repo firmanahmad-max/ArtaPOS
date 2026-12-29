@@ -29,6 +29,7 @@ import { Textarea } from "@/components/ui/textarea";
 import { Badge } from "@/components/ui/badge";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { PartPicker } from "@/components/inventory/part-picker";
+import { PaymentCorrections, type TicketPayment } from "./payment-corrections";
 import { SERVICE_STATUS_META, SERVICE_FLOW, STATUS_NOTE_SUGGESTIONS } from "./status-config";
 
 const METHOD_LABEL: Record<string, string> = {
@@ -58,6 +59,8 @@ export interface TicketData {
   total: number;
   paid: number;
   paymentMethod: string | null;
+  cancelKeepPaid: boolean;
+  payments: TicketPayment[];
   items: TicketItem[];
 }
 export interface ServiceProduct {
@@ -78,6 +81,7 @@ export function TicketDetail({
   points,
   catalog = [],
   review,
+  canCorrect,
 }: {
   ticket: TicketData;
   products: ServiceProduct[];
@@ -93,6 +97,8 @@ export function TicketDetail({
   catalog?: { id: string; name: string; price: number; intervalMonths: number }[];
   /** Status ulasan pelanggan untuk tiket ini (null = belum pernah diminta). */
   review?: { rating: number | null; requested: boolean } | null;
+  /** Boleh membatalkan/mengembalikan pembayaran (Pemilik/Admin). */
+  canCorrect: boolean;
 }) {
   const router = useRouter();
   const [pending, start] = useTransition();
@@ -170,7 +176,11 @@ export function TicketDetail({
               size="sm"
               disabled={pending}
               onClick={() => {
-                if (confirm("Batalkan tiket servis ini?")) run(() => updateStatusAction(ticket.id, "CANCELLED"));
+                const paidNote =
+                  ticket.paid > 0
+                    ? `\n\nUang ${formatRupiah(ticket.paid)} sudah diterima di tiket ini. Setelah batal, putuskan di kartu Biaya: dikembalikan atau tetap diterima toko.`
+                    : "";
+                if (confirm(`Batalkan tiket servis ini?${paidNote}`)) run(() => updateStatusAction(ticket.id, "CANCELLED"));
               }}
             >
               Batalkan
@@ -466,11 +476,13 @@ export function TicketDetail({
                 </Select>
               </div>
               <Button disabled={pending || payAmount <= 0}
-                onClick={() => { run(() => recordServicePaymentAction(ticket.id, payAmount, payMethod)); setPayAmount(0); }}>
+                onClick={() => { run(() => recordServicePaymentAction(ticket.id, payAmount, payMethod, ticket.paid)); setPayAmount(0); }}>
                 <HandCoins /> Terima
               </Button>
             </div>
           )}
+
+          <PaymentCorrections ticket={ticket} canCorrect={canCorrect} pending={pending} run={run} />
         </CardContent>
       </Card>
 

@@ -21,7 +21,7 @@ export interface PointEntryView {
 }
 
 const TYPE_LABEL: Record<string, string> = { EARN: "Belanja", REDEEM: "Tukar", ADJUST: "Penyesuaian" };
-const typeLabel = (e: PointEntryView) => (e.type === "REDEEM" && e.points > 0 ? "Pengembalian" : TYPE_LABEL[e.type] ?? e.type);
+const typeLabel = (e: PointEntryView) => (e.type === "REDEEM" && e.points > 0 ? "Pengembalian" : e.type === "EARN" && e.points < 0 ? "Koreksi" : TYPE_LABEL[e.type] ?? e.type);
 
 export function PointsManager({
   customerId,

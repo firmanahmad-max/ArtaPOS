@@ -23,6 +23,12 @@ export function buildReportText(storeName: string, r: FinanceReport): string {
     `   • HPP: ${formatRupiah(r.salesCogs)}`,
     `   • Laba kotor: ${formatRupiah(r.salesGrossProfit)}`,
     `🔧 Servis: ${formatRupiah(r.serviceRevenue)} (${r.serviceCount} tiket)`,
+    ...(r.servicePartsRevenue > 0
+      ? [
+          `   • Jasa servis: ${formatRupiah(r.serviceLaborRevenue)}`,
+          `   • Penjualan sparepart: ${formatRupiah(r.servicePartsRevenue)}`,
+        ]
+      : []),
     ...(r.serviceCogs > 0
       ? [`   • Modal sparepart: ${formatRupiah(r.serviceCogs)}`]
       : []),

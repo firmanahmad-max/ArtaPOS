@@ -185,7 +185,7 @@ export const getPerformance = unstable_cache(
         where: { tenantId, createdAt: { gte: start }, sale: { status: "COMPLETED" } },
         select: { refundAmount: true, createdAt: true },
       }),
-      db.servicePayment.findMany({ where: { tenantId, createdAt: { gte: start } }, select: { amount: true, createdAt: true } }),
+      db.servicePayment.findMany({ where: { tenantId, createdAt: { gte: start }, voidedAt: null }, select: { amount: true, createdAt: true } }),
       // Rakit PC diakui saat selesai/diserahkan (sama dengan laporan keuangan).
       db.pcBuild.findMany({
         where: {

@@ -733,6 +733,8 @@ model ServiceTicket {
   paid           Int            @default(0)
   paymentStatus  PaymentStatus  @default(UNPAID)
   paymentMethod  PaymentMethod? // metode bayar terakhir (tunai/transfer/QRIS/kredit)
+  // Tiket BATAL yang uangnya diputuskan tetap diterima toko (mis. biaya cek).
+  cancelKeepPaid Boolean        @default(false)
   note           String?
   createdById    String?
   clientOpId     String? // idempotensi sinkron offline (lihat Sale.clientOpId)
@@ -758,11 +760,15 @@ model ServicePayment {
   id          String         @id @default(cuid())
   tenantId    String
   ticketId    String
-  amount      Int
+  amount      Int // negatif = pengembalian dana ke pelanggan
   method      PaymentMethod?
   note        String?
   createdById String?
   createdAt   DateTime       @default(now())
+  // Dibatalkan karena salah catat: baris disimpan sbg jejak, tak dihitung lagi.
+  voidedAt    DateTime?
+  voidedById  String?
+  voidReason  String?
 
   ticket ServiceTicket @relation(fields: [ticketId], references: [id], onDelete: Cascade)
 

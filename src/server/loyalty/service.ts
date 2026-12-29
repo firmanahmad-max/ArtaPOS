@@ -1,6 +1,7 @@
 import "server-only";
 import type { Prisma } from "@/generated/prisma/client";
 import { programStarted, resolveRedemption, type LoyaltyConfig } from "@/lib/loyalty";
+import { clawbackPoints } from "@/lib/service-payment";
 
 /**
  * Poin loyalitas lintas modul (kasir, servis, rakit PC) — dipanggil DI DALAM transaksi
@@ -54,6 +55,43 @@ export async function awardPointsUpTo(
     data: { tenantId: p.tenantId, customerId: p.customerId, points: delta, type: "EARN", note: p.note, ...p.ref },
   });
   return delta;
+}
+
+/**
+ * Turunkan poin dokumen ke `target` saat uangnya berkurang (pembayaran dibatalkan /
+ * dana dikembalikan). Dicatat sebagai EARN NEGATIF agar jumlah EARN dokumen tetap netto
+ * → pembayaran ulang yang benar otomatis memberi poinnya lagi lewat `awardPointsUpTo`.
+ */
+export async function reducePointsTo(
+  tx: Tx,
+  p: { tenantId: string; customerId: string; target: number; startAt: Date | null; ref: PointRef; note: string },
+): Promise<number> {
+  const earned = await earnedSoFar(tx, p.tenantId, p.ref);
+  if (earned <= p.target) return 0;
+  const [since, customer] = await Promise.all([
+    tx.pointEntry.aggregate({
+      where: { tenantId: p.tenantId, type: "EARN", ...p.ref, ...(p.startAt ? { createdAt: { gte: p.startAt } } : {}) },
+      _sum: { points: true },
+    }),
+    tx.customer.findFirst({ where: { id: p.customerId, tenantId: p.tenantId }, select: { points: true } }),
+  ]);
+  if (!customer) return 0;
+  const take = clawbackPoints({
+    earned,
+    target: p.target,
+    earnedSinceStart: since._sum.points ?? 0,
+    balance: customer.points,
+  });
+  if (take <= 0) return 0;
+  const r = await tx.customer.updateMany({
+    where: { id: p.customerId, tenantId: p.tenantId, points: { gte: take } },
+    data: { points: { decrement: take } },
+  });
+  if (r.count !== 1) throw new Error("Saldo poin pelanggan berubah — muat ulang lalu coba lagi.");
+  await tx.pointEntry.create({
+    data: { tenantId: p.tenantId, customerId: p.customerId, points: -take, type: "EARN", note: p.note, ...p.ref },
+  });
+  return take;
 }
 
 /**

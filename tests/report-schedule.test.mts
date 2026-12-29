@@ -65,7 +65,7 @@ test("deltaText & teks laporan", () => {
   assert.equal(deltaText(50, 0), " (baru)");
   assert.equal(deltaText(50, undefined), "");
   const f = {
-    salesRevenue: 1_000_000, salesGrossProfit: 200_000, salesCount: 4, serviceRevenue: 300_000, serviceCount: 2,
+    salesRevenue: 1_000_000, salesGrossProfit: 200_000, salesCount: 4, serviceRevenue: 300_000, servicePartsRevenue: 200_000, serviceCount: 2,
     buildRevenue: 0, buildCount: 0, purchaseTotal: 500_000, expenseTotal: 50_000, estimatedNet: 350_000,
   };
   const txt = buildScheduledReportText({
@@ -77,6 +77,7 @@ test("deltaText & teks laporan", () => {
   assert.match(txt, /Laporan Mingguan/);
   assert.match(txt, /Penjualan: Rp\s1\.000\.000 · 4 transaksi \(▲ 25%\)/);
   assert.match(txt, /Estimasi laba bersih: Rp\s350\.000\*? ?\(▼ 13%\)/);
+  assert.match(txt, /Jasa: Rp\s100\.000 · Sparepart: Rp\s200\.000/);
   assert.match(txt, /1\. SSD 1TB \(3×\)/);
   assert.match(txt, /Piutang lewat tempo: 1/);
   assert.doesNotMatch(txt, /Stok habis/);
