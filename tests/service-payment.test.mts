@@ -2,6 +2,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import {
   clawbackPoints,
+  paidAfterVoid,
   paymentIssue,
   paymentStatusOf,
   refundError,
@@ -89,13 +90,25 @@ test("pengembalian dana harus rupiah bulat positif dan tak melebihi yang harus d
 });
 
 test("pembatalan pembayaran butuh alasan", () => {
-  assert.match(voidError({ amount: 100, reason: "  " }, 100) ?? "", /alasan/i);
-  assert.equal(voidError({ amount: 100, reason: "salah nominal" }, 100), null);
+  assert.match(voidError({ reason: "  " }, 0) ?? "", /alasan/i);
+  assert.equal(voidError({ reason: "salah nominal" }, 0), null);
 });
 
 test("pembayaran yang uangnya sudah dikembalikan tak bisa dibatalkan sebelum pengembaliannya dibatalkan", () => {
-  assert.match(voidError({ amount: 500, reason: "salah catat" }, 0) ?? "", /pengembalian/i);
-  assert.equal(voidError({ amount: -500, reason: "salah catat" }, 0), null);
+  assert.match(voidError({ reason: "salah catat" }, -500) ?? "", /pengembalian/i);
+  assert.equal(voidError({ reason: "salah catat" }, 500), null);
+});
+
+test("membatalkan satu dari dua catatan ganda tidak mengurangi uang di dokumen", () => {
+  assert.equal(paidAfterVoid({ paid: 500, ledger: 1000, amount: 500 }), 500);
+});
+
+test("membatalkan pembayaran biasa mengurangi uang di dokumen", () => {
+  assert.equal(paidAfterVoid({ paid: 500, ledger: 500, amount: 200 }), 300);
+});
+
+test("uang yang belum punya catatan riwayat tidak ikut hilang saat catatan lain dibatalkan", () => {
+  assert.equal(paidAfterVoid({ paid: 500, ledger: 300, amount: 300 }), 200);
 });
 
 test("poin ditarik sebesar kelebihan atas target baru", () => {

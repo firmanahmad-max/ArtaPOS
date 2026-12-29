@@ -8,7 +8,7 @@ import type { Prisma } from "@/generated/prisma/client";
 import type { ServiceStatus, PaymentMethod } from "@/generated/prisma/enums";
 import type { ServiceTicketInput } from "@/lib/validations/service";
 import { earnedPointsTarget, jobEligibleRupiah } from "@/lib/loyalty";
-import { paymentIssue, paymentStatusOf, refundError, voidError, type PaymentIssue } from "@/lib/service-payment";
+import { paidAfterVoid, paymentIssue, paymentStatusOf, refundError, voidError, type PaymentIssue } from "@/lib/service-payment";
 import { awardPointsUpTo, loadLoyalty, redeemPointsOnJob, reducePointsTo, refundRedeemedOnJob } from "@/server/loyalty/service";
 import { rewardReferralForDoc } from "@/server/referrals/service";
 import { matchOrCreateCustomer } from "@/server/customers/service";
@@ -482,10 +482,9 @@ export async function voidPayment(tenantId: string, userId: string, ticketId: st
     const t = await lockTicket(tx, tenantId, ticketId);
     const p = await tx.servicePayment.findFirst({ where: { id: paymentId, ticketId: t.id, tenantId, voidedAt: null } });
     if (!p) throw new Error("Pembayaran tidak ditemukan atau sudah dibatalkan.");
-    const ledger = await ledgerOf(tx, tenantId, t.id);
-    const err = voidError({ amount: p.amount, reason }, ledger);
+    const paid = paidAfterVoid({ paid: t.paid, ledger: await ledgerOf(tx, tenantId, t.id), amount: p.amount });
+    const err = voidError({ reason }, paid);
     if (err) throw new Error(err);
-    const paid = ledger - p.amount;
     await setPaid(tx, t, paid);
     await tx.servicePayment.update({
       where: { id: p.id },

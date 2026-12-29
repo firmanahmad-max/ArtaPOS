@@ -1,6 +1,6 @@
 /**
- * Aturan murni pembayaran servis (tanpa DB) — dipakai laporan Keuangan, service
- * servis & layar detail tiket. Tested di `tests/service-payment.test.mts`.
+ * Aturan murni pembayaran servis & Rakit PC (tanpa DB) — dipakai laporan Keuangan,
+ * service servis/rakitan & layar koreksi pembayaran. Tested di `tests/service-payment.test.mts`.
  *
  * Dua cara koreksi yang SENGAJA dibedakan:
  * - BATALKAN pembayaran (salah catat): baris ditandai `voidedAt`, tak dihitung lagi
@@ -81,7 +81,7 @@ export function paymentIssue(t: {
 
 export const PAYMENT_ISSUE_LABEL: Record<PaymentIssueKind, string> = {
   DUPLICATE: "Pembayaran tercatat ganda",
-  CANCELLED: "Tiket batal, uang belum diputuskan",
+  CANCELLED: "Batal, uang belum diputuskan",
   OVERPAID: "Lebih bayar",
 };
 
@@ -99,12 +99,21 @@ export function refundError(amount: number, max: number): string | null {
 
 export const VOID_REASON_MAX = 120;
 
-/** Pesan kesalahan pembatalan pembayaran (null = boleh). `ledger` = jumlah catatan berlaku saat ini. */
-export function voidError(p: { amount: number; reason: string }, ledger: number): string | null {
+/**
+ * Uang di dokumen setelah satu catatan dibatalkan. Memakai yang TERBESAR antara catatan
+ * & uang di dokumen: catatan ganda (ledger > paid) dibereskan tanpa mengurangi uang asli,
+ * dan uang lama yang belum punya catatan (paid > ledger) tidak ikut hilang.
+ */
+export function paidAfterVoid(p: { paid: number; ledger: number; amount: number }): number {
+  return Math.max(p.paid, p.ledger) - p.amount;
+}
+
+/** Pesan kesalahan pembatalan pembayaran (null = boleh). `paidAfter` = hasil `paidAfterVoid`. */
+export function voidError(p: { reason: string }, paidAfter: number): string | null {
   const reason = p.reason.trim();
   if (reason.length < 3) return "Isi alasan pembatalan (minimal 3 huruf).";
   if (reason.length > VOID_REASON_MAX) return `Alasan maksimal ${VOID_REASON_MAX} karakter.`;
-  if (ledger - p.amount < 0) return "Uang pembayaran ini sudah dikembalikan. Batalkan catatan pengembaliannya dulu.";
+  if (paidAfter < 0) return "Uang pembayaran ini sudah dikembalikan. Batalkan catatan pengembaliannya dulu.";
   return null;
 }
 

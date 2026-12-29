@@ -5,10 +5,11 @@ import { nextDocNumber } from "@/server/shared/numbering";
 import { db } from "@/lib/db";
 import { assertPositiveInt, assertNonNegativeInt } from "@/lib/utils";
 import type { Prisma } from "@/generated/prisma/client";
-import type { BuildStatus } from "@/generated/prisma/enums";
+import type { BuildStatus, PaymentMethod } from "@/generated/prisma/enums";
 import type { PcBuildInput } from "@/lib/validations/pcbuild";
 import { earnedPointsTarget, saleEligibleRupiah } from "@/lib/loyalty";
-import { awardPointsUpTo, loadLoyalty, redeemPointsOnJob, refundRedeemedOnJob } from "@/server/loyalty/service";
+import { paidAfterVoid, paymentIssue, paymentStatusOf, refundError, voidError } from "@/lib/service-payment";
+import { awardPointsUpTo, loadLoyalty, redeemPointsOnJob, reducePointsTo, refundRedeemedOnJob } from "@/server/loyalty/service";
 import { matchOrCreateCustomer } from "@/server/customers/service";
 import { claimUnitForBuild, releaseUnitFromBuild, type UnitKind } from "@/server/pcbuild/units";
 import { rewardReferralForDoc } from "@/server/referrals/service";
@@ -31,7 +32,7 @@ export function listBuilds(tenantId: string) {
 export function getBuild(tenantId: string, id: string) {
   return db.pcBuild.findFirst({
     where: { id, tenantId },
-    include: { items: { orderBy: { id: "asc" } } },
+    include: { items: { orderBy: { id: "asc" } }, payments: { orderBy: { createdAt: "asc" } } },
   });
 }
 
@@ -119,7 +120,7 @@ async function recompute(tx: Prisma.TransactionClient, buildId: string) {
   // ditambah lagi.
   // Potongan dari TUKAR POIN juga mengurangi total (bukan pembayaran).
   const total = Math.max(0, b.buildFee + componentsCost - b.discount - b.pointsDiscount);
-  const paymentStatus = b.paid >= total && total > 0 ? "PAID" : b.paid > 0 ? "PARTIAL" : "UNPAID";
+  const paymentStatus = paymentStatusOf(total, b.paid);
   await tx.pcBuild.update({ where: { id: buildId }, data: { componentsCost, total, paymentStatus } });
 }
 
@@ -256,61 +257,162 @@ export async function updateStatus(tenantId: string, buildId: string, status: Bu
     where: { id: buildId },
     // `completedAt` = tanggal pengakuan pendapatan: diisi sekali saat pertama
     // selesai, dikosongkan bila rakitan dibuka kembali.
-    data: { status, ...(done ? (b.completedAt ? {} : { completedAt: new Date() }) : { completedAt: null }) },
+    // Keputusan uang rakitan batal hanya berlaku selama rakitannya batal.
+    data: { status, ...(status !== "CANCELLED" ? { cancelKeepPaid: false } : {}), ...(done ? (b.completedAt ? {} : { completedAt: new Date() }) : { completedAt: null }) },
   });
+}
+
+const BUILD_PAY_SELECT = {
+  id: true,
+  number: true,
+  status: true,
+  total: true,
+  paid: true,
+  cancelKeepPaid: true,
+  customerId: true,
+  items: { where: { consignmentItemId: { not: null } }, select: { subtotal: true } },
+} as const;
+
+type PayBuild = Prisma.PcBuildGetPayload<{ select: typeof BUILD_PAY_SELECT }>;
+
+/** KUNCI baris rakitan lalu baca isinya: semua perubahan uang satu rakitan antre di sini. */
+async function lockBuild(tx: Prisma.TransactionClient, tenantId: string, buildId: string): Promise<PayBuild> {
+  await tx.pcBuild.updateMany({ where: { id: buildId, tenantId }, data: { updatedAt: new Date() } });
+  const b = await tx.pcBuild.findFirst({ where: { id: buildId, tenantId }, select: BUILD_PAY_SELECT });
+  if (!b) throw new Error("Rakitan tidak ditemukan.");
+  return b;
+}
+
+function setPaid(tx: Prisma.TransactionClient, b: PayBuild, paid: number, extra: Prisma.PcBuildUpdateInput = {}) {
+  return tx.pcBuild.update({
+    where: { id: b.id },
+    data: { paid, paymentStatus: paymentStatusOf(b.total, paid), ...extra },
+  });
+}
+
+/** Total catatan pembayaran yang berlaku. */
+async function ledgerOf(tx: Prisma.TransactionClient, tenantId: string, buildId: string) {
+  const agg = await tx.pcBuildPayment.aggregate({ where: { tenantId, buildId, voidedAt: null }, _sum: { amount: true } });
+  return agg._sum.amount ?? 0;
+}
+
+/**
+ * Samakan poin dengan uang yang tersisa. Rakit PC semua ×1 (komponen bermargin tipis);
+ * komponen TITIPAN tidak menghasilkan poin (milik pelanggan lain — sama dgn kasir).
+ */
+async function syncBuildPoints(tx: Prisma.TransactionClient, tenantId: string, b: PayBuild, paid: number) {
+  if (!b.customerId) return;
+  const cfg = await loadLoyalty(tx, tenantId);
+  if (!cfg.started) return;
+  const consigned = b.items.reduce((s, i) => s + i.subtotal, 0);
+  const target = earnedPointsTarget(saleEligibleRupiah(b.total, consigned), b.total, paid);
+  const base = { tenantId, customerId: b.customerId, target, ref: { pcBuildId: b.id } };
+  if (paid > b.paid) await awardPointsUpTo(tx, { ...base, note: `Rakit PC ${b.number}` });
+  else await reducePointsTo(tx, { ...base, startAt: cfg.startAt, note: `Koreksi pembayaran rakit PC ${b.number}` });
 }
 
 export async function recordPayment(
   tenantId: string,
+  userId: string,
   buildId: string,
   amount: number,
+  method: PaymentMethod,
   /** Uang yang sudah dibayar MENURUT LAYAR — beda dari DB = klik ganda / layar basi. */
   expectedPaid: number,
 ) {
   assertPositiveInt(amount, "Jumlah pembayaran");
   return db.$transaction(async (tx) => {
-    // Kunci baris rakitan dulu agar pembayaran bersamaan antre (lihat shared/payment).
-    await tx.pcBuild.updateMany({ where: { id: buildId, tenantId }, data: { updatedAt: new Date() } });
-    const b = await tx.pcBuild.findFirst({
-      where: { id: buildId, tenantId },
-      select: {
-        id: true,
-        number: true,
-        total: true,
-        paid: true,
-        customerId: true,
-        items: { where: { consignmentItemId: { not: null } }, select: { subtotal: true } },
-      },
-    });
-    if (!b) throw new Error("Rakitan tidak ditemukan.");
+    const b = await lockBuild(tx, tenantId, buildId);
     assertFreshPaid(b.paid, expectedPaid);
     const outstanding = b.total - b.paid;
     if (outstanding <= 0) throw new Error("Sudah lunas.");
     if (amount > outstanding) throw new Error(`Maksimal ${outstanding}.`);
     const newPaid = b.paid + amount;
-    await tx.pcBuild.update({ where: { id: b.id }, data: { paid: newPaid, paymentStatus: newPaid >= b.total ? "PAID" : "PARTIAL" } });
-    // Poin rakit PC per pembayaran: semua ×1 (komponen bermargin tipis). Komponen
-    // TITIPAN tidak menghasilkan poin (milik pelanggan lain — sama dgn kasir).
-    if (b.customerId) {
-      const cfg = await loadLoyalty(tx, tenantId);
-      if (cfg.started) {
-        await awardPointsUpTo(tx, {
-          tenantId,
-          customerId: b.customerId,
-          target: earnedPointsTarget(
-            saleEligibleRupiah(b.total, b.items.reduce((s, i) => s + i.subtotal, 0)),
-            b.total,
-            newPaid,
-          ),
-          ref: { pcBuildId: b.id },
-          note: `Rakit PC ${b.number}`,
-        });
-      }
-    }
+    // Uang yang sengaja diterima SETELAH batal = keputusan menyimpan.
+    await setPaid(tx, b, newPaid, b.status === "CANCELLED" && b.paid === 0 ? { cancelKeepPaid: true } : {});
+    await tx.pcBuildPayment.create({ data: { tenantId, buildId: b.id, amount, method, createdById: userId } });
+    await syncBuildPoints(tx, tenantId, b, newPaid);
     return { paid: newPaid, outstanding: b.total - newPaid };
   }).then(async (r) => {
     if (r.outstanding <= 0) await rewardReferralForDoc(tenantId, { pcBuildId: buildId });
     return r;
+  });
+}
+
+/**
+ * Batalkan pembayaran yang SALAH CATAT (baris disimpan sebagai jejak). Laporan Keuangan
+ * tidak terpengaruh: pendapatan rakitan diakui dari `total` saat selesai.
+ */
+export async function voidPayment(tenantId: string, userId: string, buildId: string, paymentId: string, reason: string) {
+  return db.$transaction(async (tx) => {
+    const b = await lockBuild(tx, tenantId, buildId);
+    const p = await tx.pcBuildPayment.findFirst({ where: { id: paymentId, buildId: b.id, tenantId, voidedAt: null } });
+    if (!p) throw new Error("Pembayaran tidak ditemukan atau sudah dibatalkan.");
+    const paid = paidAfterVoid({ paid: b.paid, ledger: await ledgerOf(tx, tenantId, b.id), amount: p.amount });
+    const err = voidError({ reason }, paid);
+    if (err) throw new Error(err);
+    await setPaid(tx, b, paid);
+    await tx.pcBuildPayment.update({
+      where: { id: p.id },
+      data: { voidedAt: new Date(), voidedById: userId, voidReason: reason.trim() },
+    });
+    await syncBuildPoints(tx, tenantId, b, paid);
+    return { paid };
+  });
+}
+
+/** Catat pengembalian dana (uang nyata keluar HARI INI) untuk rakitan batal / lebih bayar. */
+export async function refundPayment(
+  tenantId: string,
+  userId: string,
+  buildId: string,
+  amount: number,
+  method: PaymentMethod,
+) {
+  return db.$transaction(async (tx) => {
+    const b = await lockBuild(tx, tenantId, buildId);
+    const issue = paymentIssue({ ...b, ledger: await ledgerOf(tx, tenantId, b.id) });
+    if (issue?.kind === "DUPLICATE") throw new Error("Batalkan dulu catatan pembayaran yang ganda.");
+    if (!issue) throw new Error("Tidak ada uang yang perlu dikembalikan di rakitan ini.");
+    const err = refundError(amount, issue.amount);
+    if (err) throw new Error(err);
+    const paid = b.paid - amount;
+    await setPaid(tx, b, paid);
+    await tx.pcBuildPayment.create({
+      data: { tenantId, buildId: b.id, amount: -amount, method, note: "Pengembalian dana", createdById: userId },
+    });
+    await syncBuildPoints(tx, tenantId, b, paid);
+    return { paid };
+  });
+}
+
+/** Putuskan uang rakitan BATAL tetap diterima toko (mis. DP hangus), atau cabut keputusan itu. */
+export async function setCancelKeepPaid(tenantId: string, buildId: string, keep: boolean) {
+  const r = await db.pcBuild.updateMany({
+    where: { id: buildId, tenantId, status: "CANCELLED", paid: { gt: 0 } },
+    data: { cancelKeepPaid: keep },
+  });
+  if (r.count !== 1) throw new Error("Hanya untuk rakitan batal yang sudah menerima uang.");
+}
+
+/** Rakitan yang uangnya perlu diputuskan (batal / lebih bayar / tercatat ganda). */
+export async function listPaymentIssues(tenantId: string) {
+  const rows = await db.pcBuild.findMany({
+    where: { tenantId, OR: [{ paid: { gt: 0 } }, { payments: { some: { voidedAt: null } } }] },
+    select: {
+      id: true,
+      number: true,
+      status: true,
+      total: true,
+      paid: true,
+      cancelKeepPaid: true,
+      payments: { where: { voidedAt: null }, select: { amount: true } },
+    },
+    orderBy: { createdAt: "desc" },
+  });
+  return rows.flatMap((b) => {
+    const issue = paymentIssue({ ...b, ledger: b.payments.reduce((s, p) => s + p.amount, 0) });
+    return issue ? [{ id: b.id, number: b.number, ...issue }] : [];
   });
 }
 

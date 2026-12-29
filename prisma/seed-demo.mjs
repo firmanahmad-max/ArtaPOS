@@ -348,6 +348,7 @@ async function main() {
       const total = componentsCost + fee;
       const paymentStatus = paid <= 0 ? "UNPAID" : paid >= total ? "PAID" : "PARTIAL";
       await insert("pc_builds", { id, tenantId: TENANT_ID, number, name, customerId: null, customerName: cu, status, buildFee: fee, componentsCost, total, paid, paymentStatus, note: null, createdById: TEKNISI_ID, createdAt: when, updatedAt: when, completedAt: completedAgo != null ? at(completedAgo) : null });
+      if (paid > 0) await insert("pc_build_payments", { id: uid("rkp"), tenantId: TENANT_ID, buildId: id, amount: paid, method: "CASH", note: null, createdById: KASIR_ID, createdAt: completedAgo != null ? at(completedAgo) : when });
       for (const it of items) {
         await insert("pc_build_items", { id: uid("rki"), buildId: id, productId: it.p.id, productName: it.p.name, qty: it.qty, price: it.price, costPrice: it.p.cost, subtotal: it.sub });
         if (status !== "DRAFT" && status !== "CANCELLED") await movement(it.p.id, "BUILD_OUT", -it.qty, when, `Komponen rakitan ${number}`);

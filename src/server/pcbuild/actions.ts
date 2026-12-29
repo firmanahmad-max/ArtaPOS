@@ -133,17 +133,70 @@ export async function updateBuildStatusAction(buildId: string, status: BuildStat
   }
 }
 
-export async function recordBuildPaymentAction(buildId: string, amount: number, expectedPaid: number): Promise<Result> {
+const PAYMENT_METHODS = ["CASH", "TRANSFER", "QRIS"] as const;
+type PaymentMethodVal = (typeof PAYMENT_METHODS)[number];
+const isMethod = (m: string): m is PaymentMethodVal => PAYMENT_METHODS.includes(m as PaymentMethodVal);
+
+export async function recordBuildPaymentAction(
+  buildId: string,
+  amount: number,
+  expectedPaid: number,
+  method: string,
+): Promise<Result> {
   const { user, allowed } = await ctx();
   if (!allowed) return { ok: false, message: NO_PERM };
+  if (!isMethod(method)) return { ok: false, message: "Metode pembayaran tidak valid." };
   try {
-    const r = await svc.recordPayment(user.tenantId, buildId, amount, expectedPaid);
+    const r = await svc.recordPayment(user.tenantId, user.id, buildId, amount, method, expectedPaid);
     revalidatePath(`/pc-build/${buildId}`);
     revalidateReports();
     return { ok: true, message: r.outstanding > 0 ? `Sisa: Rp ${r.outstanding.toLocaleString("id-ID")}` : "Lunas." };
   } catch (e) {
     return { ok: false, message: e instanceof Error ? e.message : "Gagal." };
   }
+}
+
+/** Koreksi uang khusus Pemilik/Admin (yang boleh melihat Keuangan) — sama dengan servis. */
+async function correctPayment(
+  buildId: string,
+  fn: (user: { id: string; tenantId: string }) => Promise<string>,
+): Promise<Result> {
+  const { user, allowed } = await ctx();
+  if (!allowed || !can(user.role, "finance.view")) {
+    return { ok: false, message: "Koreksi pembayaran hanya bisa dilakukan Pemilik atau Admin." };
+  }
+  try {
+    const message = await fn(user);
+    revalidatePath(`/pc-build/${buildId}`);
+    revalidatePath("/pc-build");
+    revalidatePath("/customers", "layout"); // poin bisa ikut berubah
+    revalidateReports();
+    return { ok: true, message };
+  } catch (e) {
+    return { ok: false, message: e instanceof Error ? e.message : "Gagal." };
+  }
+}
+
+export async function voidBuildPaymentAction(buildId: string, paymentId: string, reason: string): Promise<Result> {
+  return correctPayment(buildId, async (u) => {
+    await svc.voidPayment(u.tenantId, u.id, buildId, paymentId, String(reason ?? ""));
+    return "Catatan pembayaran dibatalkan.";
+  });
+}
+
+export async function refundBuildPaymentAction(buildId: string, amount: number, method: string): Promise<Result> {
+  if (!isMethod(method)) return { ok: false, message: "Metode pengembalian tidak valid." };
+  return correctPayment(buildId, async (u) => {
+    await svc.refundPayment(u.tenantId, u.id, buildId, amount, method);
+    return "Pengembalian dana dicatat hari ini.";
+  });
+}
+
+export async function setBuildCancelKeepPaidAction(buildId: string, keep: boolean): Promise<Result> {
+  return correctPayment(buildId, async (u) => {
+    await svc.setCancelKeepPaid(u.tenantId, buildId, keep === true);
+    return keep ? "Dicatat: uang tetap diterima toko." : "Keputusan dicabut.";
+  });
 }
 
 /** Tukar poin pelanggan rakitan ini sebagai potongan. */

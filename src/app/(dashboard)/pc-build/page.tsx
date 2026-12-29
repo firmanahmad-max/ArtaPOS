@@ -3,7 +3,8 @@ import Link from "next/link";
 import { Plus, Cpu, ChevronRight } from "lucide-react";
 import { getCurrentUser } from "@/lib/auth/dal";
 import { can } from "@/lib/rbac";
-import { listBuilds } from "@/server/pcbuild/service";
+import { listBuilds, listPaymentIssues } from "@/server/pcbuild/service";
+import { PaymentIssuesCard } from "@/components/payments/payment-issues-card";
 import { cn, formatRupiah } from "@/lib/utils";
 import type { BuildStatus } from "@/generated/prisma/enums";
 import { buttonVariants } from "@/components/ui/button";
@@ -37,7 +38,10 @@ export default async function PcBuildPage({
     return <Card className="p-8 text-center text-sm text-muted-foreground">Tidak punya izin.</Card>;
   }
   const { filter = "" } = await searchParams;
-  const builds = await listBuilds(user.tenantId);
+  const [builds, paymentIssues] = await Promise.all([
+    listBuilds(user.tenantId),
+    listPaymentIssues(user.tenantId),
+  ]);
 
   const counts = builds.reduce<Record<string, number>>((acc, b) => {
     acc[b.status] = (acc[b.status] ?? 0) + 1;
@@ -65,6 +69,13 @@ export default async function PcBuildPage({
         </div>
         <Link href="/pc-build/new" className={buttonVariants({})}><Plus /> Rakitan Baru</Link>
       </div>
+
+      <PaymentIssuesCard
+        issues={paymentIssues}
+        noun="rakitan"
+        basePath="/pc-build"
+        description="Uang pelanggan di rakitan ini belum diputuskan. Buka rakitannya untuk membatalkan, mengembalikan, atau menetapkan uangnya tetap diterima toko."
+      />
 
       {/* Ringkasan status */}
       <div className="grid grid-cols-3 gap-3 sm:grid-cols-5">

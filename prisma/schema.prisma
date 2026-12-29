@@ -1093,19 +1093,44 @@ model PcBuild {
   total          Int           @default(0)
   paid           Int           @default(0)
   paymentStatus  PaymentStatus @default(UNPAID)
+  // Rakitan BATAL yang uangnya diputuskan tetap diterima toko (mis. DP hangus).
+  cancelKeepPaid Boolean       @default(false)
   note           String?
   createdById    String?
   createdAt      DateTime      @default(now())
   updatedAt      DateTime      @updatedAt
   completedAt    DateTime?
 
-  tenant Tenant        @relation(fields: [tenantId], references: [id], onDelete: Cascade)
-  items  PcBuildItem[]
+  tenant   Tenant           @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  items    PcBuildItem[]
+  payments PcBuildPayment[]
 
   @@unique([tenantId, number])
   @@index([tenantId])
   @@index([tenantId, status])
   @@map("pc_builds")
+}
+
+/// Pembayaran rakitan (riwayat uang; pendapatan rakitan tetap diakui saat SELESAI).
+model PcBuildPayment {
+  id          String         @id @default(cuid())
+  tenantId    String
+  buildId     String
+  amount      Int // negatif = pengembalian dana ke pelanggan
+  method      PaymentMethod?
+  note        String?
+  createdById String?
+  createdAt   DateTime       @default(now())
+  // Dibatalkan karena salah catat: baris disimpan sbg jejak, tak dihitung lagi.
+  voidedAt    DateTime?
+  voidedById  String?
+  voidReason  String?
+
+  build PcBuild @relation(fields: [buildId], references: [id], onDelete: Cascade)
+
+  @@index([tenantId])
+  @@index([buildId])
+  @@map("pc_build_payments")
 }
 
 model PcBuildItem {

@@ -14,6 +14,9 @@ import {
   updateStatusAction,
   updateStatusNoteAction,
   recordServicePaymentAction,
+  refundServicePaymentAction,
+  setCancelKeepPaidAction,
+  voidServicePaymentAction,
 } from "@/server/service-jobs/actions";
 import { clampQty, formatRupiah } from "@/lib/utils";
 import { formatLocalDateTime } from "@/lib/timezone";
@@ -29,8 +32,14 @@ import { Textarea } from "@/components/ui/textarea";
 import { Badge } from "@/components/ui/badge";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { PartPicker } from "@/components/inventory/part-picker";
-import { PaymentCorrections, type TicketPayment } from "./payment-corrections";
+import { PaymentCorrections, type PaymentRow } from "@/components/payments/payment-corrections";
 import { SERVICE_STATUS_META, SERVICE_FLOW, STATUS_NOTE_SUGGESTIONS } from "./status-config";
+
+const CORRECTIONS = {
+  void: voidServicePaymentAction,
+  refund: refundServicePaymentAction,
+  keep: setCancelKeepPaidAction,
+};
 
 const METHOD_LABEL: Record<string, string> = {
   CASH: "Tunai",
@@ -60,7 +69,7 @@ export interface TicketData {
   paid: number;
   paymentMethod: string | null;
   cancelKeepPaid: boolean;
-  payments: TicketPayment[];
+  payments: PaymentRow[];
   items: TicketItem[];
 }
 export interface ServiceProduct {
@@ -482,7 +491,7 @@ export function TicketDetail({
             </div>
           )}
 
-          <PaymentCorrections ticket={ticket} canCorrect={canCorrect} pending={pending} run={run} />
+          <PaymentCorrections kind="service" doc={ticket} actions={CORRECTIONS} canCorrect={canCorrect} pending={pending} run={run} />
         </CardContent>
       </Card>
 

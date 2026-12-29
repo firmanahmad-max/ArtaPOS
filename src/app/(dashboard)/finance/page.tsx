@@ -1,11 +1,11 @@
 import type { Metadata } from "next";
 import Link from "next/link";
-import { AlertTriangle, Wallet, TrendingUp, LineChart, Receipt, ArrowUpRight, ArrowDownRight, Minus, Sparkles, PieChart, Percent } from "lucide-react";
+import { Wallet, TrendingUp, LineChart, Receipt, ArrowUpRight, ArrowDownRight, Minus, Sparkles, PieChart, Percent } from "lucide-react";
 import { getCurrentUser } from "@/lib/auth/dal";
 import { can } from "@/lib/rbac";
 import { getFinanceComparison, getExpenseBreakdown } from "@/server/finance/service";
 import { listPaymentIssues } from "@/server/service-jobs/service";
-import { PAYMENT_ISSUE_LABEL } from "@/lib/service-payment";
+import { PaymentIssuesCard } from "@/components/payments/payment-issues-card";
 import { buildReportText } from "@/lib/whatsapp";
 import { formatRupiah } from "@/lib/utils";
 import type { ReportPeriod } from "@/lib/validations/finance";
@@ -252,37 +252,12 @@ export default async function FinancePage({
         ))}
       </div>
 
-      {paymentIssues.length > 0 && (
-        <Card className="border-amber-500/50 bg-amber-500/5">
-          <CardHeader>
-            <CardTitle className="flex items-center gap-2 text-base">
-              <AlertTriangle className="size-4 text-amber-500" /> {paymentIssues.length} tiket servis perlu dicek
-            </CardTitle>
-            <CardDescription>
-              Uang ini masih terhitung sebagai pendapatan di tanggal pembayarannya. Buka tiketnya untuk membatalkan,
-              mengembalikan, atau menetapkan uangnya tetap diterima toko.
-            </CardDescription>
-          </CardHeader>
-          <CardContent className="space-y-1 text-sm">
-            {paymentIssues.slice(0, 10).map((t) => (
-              <Link
-                key={t.id}
-                href={`/service/${t.id}`}
-                className="flex justify-between gap-3 rounded-md px-2 py-1.5 hover:bg-muted"
-              >
-                <span>
-                  <span className="font-medium">{t.number}</span>
-                  <span className="text-muted-foreground"> · {PAYMENT_ISSUE_LABEL[t.kind]}</span>
-                </span>
-                <span className="font-mono tabular-nums">{formatRupiah(t.amount)}</span>
-              </Link>
-            ))}
-            {paymentIssues.length > 10 && (
-              <p className="px-2 text-xs text-muted-foreground">dan {paymentIssues.length - 10} tiket lainnya.</p>
-            )}
-          </CardContent>
-        </Card>
-      )}
+      <PaymentIssuesCard
+        issues={paymentIssues}
+        noun="tiket servis"
+        basePath="/service"
+        description="Uang ini masih terhitung sebagai pendapatan di tanggal pembayarannya. Buka tiketnya untuk membatalkan, mengembalikan, atau menetapkan uangnya tetap diterima toko."
+      />
 
       {/* Ringkasan KPI — 2 kolom (2×2) agar nominal besar + chip delta tak terpotong.
           Kartu penuh 4-kolom hanya di layar sangat lebar (≥1536px). */}

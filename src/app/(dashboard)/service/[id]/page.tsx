@@ -80,6 +80,7 @@ export default async function TicketDetailPage({
             id: p.id,
             amount: p.amount,
             method: p.method,
+            note: p.note,
             createdAt: p.createdAt.toISOString(),
             voidedAt: p.voidedAt?.toISOString() ?? null,
             voidReason: p.voidReason,

@@ -2,11 +2,6 @@
 
 import { useState } from "react";
 import { AlertTriangle, Undo2 } from "lucide-react";
-import {
-  refundServicePaymentAction,
-  setCancelKeepPaidAction,
-  voidServicePaymentAction,
-} from "@/server/service-jobs/actions";
 import { paymentIssue, VOID_REASON_MAX } from "@/lib/service-payment";
 import { formatRupiah } from "@/lib/utils";
 import { formatLocalDateTime } from "@/lib/timezone";
@@ -15,10 +10,11 @@ import { ConfirmDialog } from "@/components/ui/confirm-dialog";
 import { Input } from "@/components/ui/input";
 import { Select } from "@/components/ui/select";
 
-export interface TicketPayment {
+export interface PaymentRow {
   id: string;
   amount: number;
   method: string | null;
+  note: string | null;
   createdAt: string;
   voidedAt: string | null;
   voidReason: string | null;
@@ -27,39 +23,74 @@ export interface TicketPayment {
 const METHOD: Record<string, string> = { CASH: "Tunai", TRANSFER: "Transfer", QRIS: "QRIS", CREDIT: "Kredit/Tempo" };
 const when = (iso: string) => formatLocalDateTime(iso, { dateStyle: "medium", timeStyle: "short" });
 
+type Result = Promise<{ ok: boolean; message?: string }>;
+
+/** Server action koreksi milik modul pemakai (servis / Rakit PC). */
+export interface PaymentCorrectionActions {
+  void: (docId: string, paymentId: string, reason: string) => Result;
+  refund: (docId: string, amount: number, method: string) => Result;
+  keep: (docId: string, keep: boolean) => Result;
+}
+
 /**
- * Riwayat pembayaran tiket + koreksinya. "Batalkan" = salah catat (uang tak pernah ada,
- * hilang dari tanggal aslinya); "Kembalikan" = uang nyata keluar hari ini.
+ * Dampak ke laporan BERBEDA: servis diakui per pembayaran (basis kas), Rakit PC diakui
+ * dari total rakitan saat selesai — koreksi uangnya tak mengubah laporan Keuangan.
+ */
+const COPY = {
+  service: {
+    cancelled: "Tiket ini batal, tapi uangnya sudah diterima dan masih terhitung sebagai pendapatan:",
+    overpaid: "Uang diterima melebihi total tiket dan masih terhitung sebagai pendapatan:",
+    voidEffect: "tidak dihitung lagi, dan laporan tanggal itu ikut terkoreksi.",
+    refundEffect: "Pengembalian mengurangi pendapatan hari ini; laporan sebelumnya tidak berubah.",
+    keptEffect: "",
+  },
+  build: {
+    cancelled: "Rakitan ini batal, tapi uangnya sudah diterima. Putuskan dikembalikan atau tetap diterima toko (mis. DP hangus):",
+    overpaid: "Uang diterima melebihi total rakitan:",
+    voidEffect: "tidak dihitung lagi sebagai uang masuk rakitan ini.",
+    refundEffect: "Laporan Keuangan tidak berubah, karena rakitan dihitung dari totalnya saat selesai.",
+    keptEffect: " Laporan Keuangan tidak menghitungnya sebagai pendapatan.",
+  },
+} as const;
+
+/**
+ * Riwayat pembayaran dokumen + koreksinya. "Batalkan" = salah catat (uang tak pernah
+ * ada); "Kembalikan" = uang nyata keluar hari ini.
  */
 export function PaymentCorrections({
-  ticket,
+  kind,
+  doc,
+  actions,
   canCorrect,
   pending,
   run,
 }: {
-  ticket: {
+  kind: keyof typeof COPY;
+  doc: {
     id: string;
     status: string;
     total: number;
     paid: number;
     cancelKeepPaid: boolean;
-    payments: TicketPayment[];
+    payments: PaymentRow[];
   };
+  actions: PaymentCorrectionActions;
   canCorrect: boolean;
   pending: boolean;
-  run: (fn: () => Promise<{ ok: boolean; message?: string }>) => void;
+  run: (fn: () => Result) => void;
 }) {
-  const [voiding, setVoiding] = useState<TicketPayment | null>(null);
+  const [voiding, setVoiding] = useState<PaymentRow | null>(null);
   const [reason, setReason] = useState("");
   const [refunding, setRefunding] = useState(false);
   const [refundInput, setRefundInput] = useState<number | null>(null);
   const [method, setMethod] = useState("CASH");
 
-  const ledger = ticket.payments.reduce((s, p) => s + (p.voidedAt ? 0 : p.amount), 0);
-  const issue = paymentIssue({ ...ticket, ledger });
+  const text = COPY[kind];
+  const ledger = doc.payments.reduce((s, p) => s + (p.voidedAt ? 0 : p.amount), 0);
+  const issue = paymentIssue({ ...doc, ledger });
   const amount = refundInput ?? issue?.amount ?? 0;
 
-  if (ticket.payments.length === 0) return null;
+  if (doc.payments.length === 0 && !issue) return null;
 
   return (
     <div className="space-y-3 border-t pt-3">
@@ -69,13 +100,13 @@ export function PaymentCorrections({
             <AlertTriangle className="mt-0.5 size-4 shrink-0 text-amber-500" />
             <span>
               {issue.kind === "CANCELLED" && (
-                <>Tiket ini batal, tapi uang <b>{formatRupiah(issue.amount)}</b> sudah diterima dan masih terhitung sebagai pendapatan.</>
+                <>{text.cancelled} <b>{formatRupiah(issue.amount)}</b></>
               )}
               {issue.kind === "OVERPAID" && (
-                <>Uang diterima lebih <b>{formatRupiah(issue.amount)}</b> dari total tiket dan masih terhitung sebagai pendapatan.</>
+                <>{text.overpaid} lebih <b>{formatRupiah(issue.amount)}</b></>
               )}
               {issue.kind === "DUPLICATE" && (
-                <>Catatan pembayaran lebih <b>{formatRupiah(issue.amount)}</b> dari uang yang tercatat di tiket. Batalkan catatan yang ganda di bawah.</>
+                <>Catatan pembayaran lebih <b>{formatRupiah(issue.amount)}</b> dari angka Dibayar. Batalkan catatan yang ganda di bawah.</>
               )}
             </span>
           </p>
@@ -110,7 +141,7 @@ export function PaymentCorrections({
                     variant="outline"
                     className="h-9"
                     disabled={pending}
-                    onClick={() => run(() => setCancelKeepPaidAction(ticket.id, true))}
+                    onClick={() => run(() => actions.keep(doc.id, true))}
                   >
                     Uang tetap diterima toko
                   </Button>
@@ -121,15 +152,15 @@ export function PaymentCorrections({
         </div>
       )}
 
-      {ticket.status === "CANCELLED" && ticket.cancelKeepPaid && ticket.paid > 0 && (
+      {doc.status === "CANCELLED" && doc.cancelKeepPaid && doc.paid > 0 && (
         <p className="text-xs text-muted-foreground">
-          Uang {formatRupiah(ticket.paid)} ditetapkan tetap diterima toko.{" "}
+          Uang {formatRupiah(doc.paid)} ditetapkan tetap diterima toko.{text.keptEffect}{" "}
           {canCorrect && (
             <button
               type="button"
               className="underline underline-offset-2 hover:text-foreground"
               disabled={pending}
-              onClick={() => run(() => setCancelKeepPaidAction(ticket.id, false))}
+              onClick={() => run(() => actions.keep(doc.id, false))}
             >
               Ubah keputusan
             </button>
@@ -140,7 +171,7 @@ export function PaymentCorrections({
       <div>
         <p className="mb-1 text-xs font-medium">Riwayat pembayaran</p>
         <ul className="divide-y">
-          {ticket.payments.map((p) => (
+          {doc.payments.map((p) => (
             <li key={p.id} className="flex items-center justify-between gap-3 py-1.5">
               <div className={p.voidedAt ? "min-w-0 text-muted-foreground" : "min-w-0"}>
                 <p className={p.voidedAt ? "line-through" : undefined}>
@@ -149,6 +180,7 @@ export function PaymentCorrections({
                 </p>
                 <p className="break-words text-xs text-muted-foreground">
                   {when(p.createdAt)}
+                  {p.note && p.amount > 0 && ` · ${p.note}`}
                   {p.voidedAt && ` · dibatalkan ${when(p.voidedAt)}: ${p.voidReason ?? "-"}`}
                 </p>
               </div>
@@ -174,6 +206,11 @@ export function PaymentCorrections({
             </li>
           ))}
         </ul>
+        {doc.paid > ledger && (
+          <p className="text-xs text-muted-foreground">
+            {formatRupiah(doc.paid - ledger)} diterima sebelum riwayat pembayaran tersedia.
+          </p>
+        )}
       </div>
 
       <ConfirmDialog
@@ -182,7 +219,7 @@ export function PaymentCorrections({
         title={voiding && voiding.amount < 0 ? "Batalkan catatan pengembalian?" : "Batalkan catatan pembayaran?"}
         description={
           voiding
-            ? `${formatRupiah(voiding.amount)} pada ${when(voiding.createdAt)} tidak dihitung lagi, dan laporan tanggal itu ikut terkoreksi. Pakai ini hanya untuk salah catat.`
+            ? `${formatRupiah(voiding.amount)} pada ${when(voiding.createdAt)} ${text.voidEffect} Pakai ini hanya untuk salah catat.`
             : undefined
         }
         confirmText="Ya, batalkan"
@@ -191,7 +228,7 @@ export function PaymentCorrections({
         autoFocusConfirm={false}
         onConfirm={() => {
           const p = voiding;
-          if (p) run(() => voidServicePaymentAction(ticket.id, p.id, reason));
+          if (p) run(() => actions.void(doc.id, p.id, reason));
         }}
       >
         <label htmlFor="void-reason" className="text-xs text-muted-foreground">Alasan (wajib)</label>
@@ -208,10 +245,10 @@ export function PaymentCorrections({
         open={refunding}
         onOpenChange={setRefunding}
         title={`Catat pengembalian ${formatRupiah(amount)}?`}
-        description="Pastikan uangnya sudah Anda serahkan ke pelanggan. Pengembalian mengurangi pendapatan hari ini; laporan sebelumnya tidak berubah."
+        description={`Pastikan uangnya sudah Anda serahkan ke pelanggan. ${text.refundEffect}`}
         confirmText="Ya, catat"
         onConfirm={() => {
-          run(() => refundServicePaymentAction(ticket.id, amount, method));
+          run(() => actions.refund(doc.id, amount, method));
           setRefundInput(null);
         }}
       />

@@ -12,6 +12,9 @@ import {
   updateBuildDiscountAction,
   updateBuildStatusAction,
   recordBuildPaymentAction,
+  refundBuildPaymentAction,
+  setBuildCancelKeepPaidAction,
+  voidBuildPaymentAction,
 } from "@/server/pcbuild/actions";
 import { formatRupiah } from "@/lib/utils";
 import { buildPcBuildStatusText, waLink } from "@/lib/whatsapp";
@@ -22,10 +25,18 @@ import { UnitPicker } from "@/components/inventory/unit-picker";
 import { UNIT_KIND_LABEL, type UnitKind, type UnitOption } from "@/lib/build-units";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
+import { Select } from "@/components/ui/select";
+import { PaymentCorrections, type PaymentRow } from "@/components/payments/payment-corrections";
 import { Badge } from "@/components/ui/badge";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { BUILD_STATUS_META, BUILD_FLOW } from "./build-status";
 import { JobPointsPanel, type JobLoyaltyInfo } from "@/components/loyalty/job-points-panel";
+
+const CORRECTIONS = {
+  void: voidBuildPaymentAction,
+  refund: refundBuildPaymentAction,
+  keep: setBuildCancelKeepPaidAction,
+};
 
 export interface BuildItem {
   id: string;
@@ -44,6 +55,8 @@ export interface BuildData {
   discount: number;
   total: number;
   paid: number;
+  cancelKeepPaid: boolean;
+  payments: PaymentRow[];
   items: BuildItem[];
 }
 export interface BuildProduct { id: string; name: string; sellPrice: number; stock: number }
@@ -55,6 +68,7 @@ export function BuildDetail({
   notify,
   review,
   points,
+  canCorrect,
 }: {
   build: BuildData;
   products: BuildProduct[];
@@ -73,6 +87,8 @@ export function BuildDetail({
   review?: { rating: number | null; requested: boolean } | null;
   /** Poin member (pelanggan tertaut, tukar poin, poin didapat). */
   points?: JobLoyaltyInfo;
+  /** Boleh membatalkan/mengembalikan pembayaran (Pemilik/Admin). */
+  canCorrect: boolean;
 }) {
   const router = useRouter();
   const [pending, start] = useTransition();
@@ -80,6 +96,7 @@ export function BuildDetail({
   const [fee, setFee] = useState(build.buildFee);
   const [discount, setDiscount] = useState(build.discount);
   const [payAmount, setPayAmount] = useState(0);
+  const [payMethod, setPayMethod] = useState("CASH");
 
   const outstanding = build.total - build.paid;
   const grossBeforeDiscount = build.buildFee + build.componentsCost;
@@ -126,7 +143,11 @@ export function BuildDetail({
           ))}
           {!isClosed && (
             <Button variant="destructive" size="sm" disabled={pending}
-              onClick={() => { if (confirm("Batalkan rakitan ini? Komponen tidak otomatis dikembalikan — hapus komponennya dulu agar stok, barang bekas & titipan kembali tersedia.")) run(() => updateBuildStatusAction(build.id, "CANCELLED")); }}>
+              onClick={() => {
+                const paidNote = build.paid > 0
+                  ? `\n\nUang ${formatRupiah(build.paid)} sudah diterima. Setelah batal, putuskan di kartu Biaya: dikembalikan atau tetap diterima toko.`
+                  : "";
+                if (confirm(`Batalkan rakitan ini? Komponen tidak otomatis dikembalikan — hapus komponennya dulu agar stok, barang bekas & titipan kembali tersedia.${paidNote}`)) run(() => updateBuildStatusAction(build.id, "CANCELLED")); }}>
               Batalkan
             </Button>
           )}
@@ -258,11 +279,17 @@ export function BuildDetail({
                 <label className="text-xs text-muted-foreground">Terima pembayaran (maks {outstanding.toLocaleString("id-ID")})</label>
                 <Input type="number" min="1" max={outstanding} value={payAmount || ""} onChange={(e) => setPayAmount(Math.max(0, Number(e.target.value)))} placeholder="0" />
               </div>
-              <Button disabled={pending || payAmount <= 0} onClick={() => { run(() => recordBuildPaymentAction(build.id, payAmount, build.paid)); setPayAmount(0); }}>
+              <Select value={payMethod} onChange={(e) => setPayMethod(e.target.value)} className="h-10 sm:w-36" aria-label="Metode pembayaran">
+                <option value="CASH">Tunai</option>
+                <option value="TRANSFER">Transfer</option>
+                <option value="QRIS">QRIS</option>
+              </Select>
+              <Button disabled={pending || payAmount <= 0} onClick={() => { run(() => recordBuildPaymentAction(build.id, payAmount, build.paid, payMethod)); setPayAmount(0); }}>
                 <HandCoins /> Terima
               </Button>
             </div>
           )}
+          <PaymentCorrections kind="build" doc={build} actions={CORRECTIONS} canCorrect={canCorrect} pending={pending} run={run} />
         </CardContent>
       </Card>
 

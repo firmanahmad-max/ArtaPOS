@@ -73,6 +73,16 @@ export default async function BuildDetailPage({ params }: { params: Promise<{ id
           discount: build.discount,
           total: build.total,
           paid: build.paid,
+          cancelKeepPaid: build.cancelKeepPaid,
+          payments: build.payments.map((p) => ({
+            id: p.id,
+            amount: p.amount,
+            method: p.method,
+            note: p.note,
+            createdAt: p.createdAt.toISOString(),
+            voidedAt: p.voidedAt?.toISOString() ?? null,
+            voidReason: p.voidReason,
+          })),
           items: build.items.map((i) => {
             const kind = unitKindOf(i);
             return {
@@ -87,6 +97,7 @@ export default async function BuildDetailPage({ params }: { params: Promise<{ id
         }}
         products={products.map((p) => ({ id: p.id, name: p.name, sellPrice: p.sellPrice, stock: p.stock }))}
         units={units}
+        canCorrect={can(user.role, "finance.view")}
         notify={{
           storeName: user.tenant.name,
           number: build.number,
