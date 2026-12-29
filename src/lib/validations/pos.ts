@@ -48,6 +48,7 @@ export type SaleInput = z.infer<typeof saleSchema>;
 
 export const salePaymentSchema = z.object({
   amount: z.coerce.number().int().positive("Jumlah harus > 0"),
+  method: z.enum(["CASH", "TRANSFER", "QRIS"]),
   note: z.string().max(255).trim().optional().or(z.literal("")),
 });
 export type SalePaymentInput = z.infer<typeof salePaymentSchema>;

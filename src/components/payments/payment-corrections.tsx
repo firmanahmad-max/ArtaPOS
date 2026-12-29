@@ -25,7 +25,7 @@ const when = (iso: string) => formatLocalDateTime(iso, { dateStyle: "medium", ti
 
 type Result = Promise<{ ok: boolean; message?: string }>;
 
-/** Server action koreksi milik modul pemakai (servis / Rakit PC). */
+/** Server action koreksi milik modul pemakai (servis / Rakit PC / piutang kasir). */
 export interface PaymentCorrectionActions {
   void: (docId: string, paymentId: string, reason: string) => Result;
   refund: (docId: string, amount: number, method: string) => Result;
@@ -33,8 +33,8 @@ export interface PaymentCorrectionActions {
 }
 
 /**
- * Dampak ke laporan BERBEDA: servis diakui per pembayaran (basis kas), Rakit PC diakui
- * dari total rakitan saat selesai — koreksi uangnya tak mengubah laporan Keuangan.
+ * Dampak ke laporan BERBEDA: servis diakui per pembayaran (basis kas); Rakit PC diakui
+ * dari total saat selesai & penjualan kasir dari total saat transaksi — koreksi uangnya tak mengubah laporan Keuangan.
  */
 const COPY = {
   service: {
@@ -49,6 +49,13 @@ const COPY = {
     overpaid: "Uang diterima melebihi total rakitan:",
     voidEffect: "tidak dihitung lagi sebagai uang masuk rakitan ini.",
     refundEffect: "Laporan Keuangan tidak berubah, karena rakitan dihitung dari totalnya saat selesai.",
+    keptEffect: " Laporan Keuangan tidak menghitungnya sebagai pendapatan.",
+  },
+  sale: {
+    cancelled: "Penjualan ini dibatalkan, tapi uangnya sudah diterima. Putuskan dikembalikan atau tetap diterima toko (mis. DP hangus):",
+    overpaid: "Uang diterima melebihi total penjualan:",
+    voidEffect: "tidak dihitung lagi sebagai pembayaran penjualan ini.",
+    refundEffect: "Laporan Keuangan tidak berubah, karena penjualan yang dibatalkan memang tidak dihitung.",
     keptEffect: " Laporan Keuangan tidak menghitungnya sebagai pendapatan.",
   },
 } as const;

@@ -6,7 +6,15 @@ import { getCurrentUser } from "@/lib/auth/dal";
 import { can } from "@/lib/rbac";
 import { saleSchema, salePaymentSchema, type SaleInput } from "@/lib/validations/pos";
 import { toFieldErrors, type FormState } from "@/lib/form";
-import { createSale, voidSale, recordSalePayment, createReturn } from "@/server/pos/service";
+import {
+  createReturn,
+  createSale,
+  recordSalePayment,
+  refundSalePayment,
+  setSaleKeepPaid,
+  voidSale,
+  voidSalePayment,
+} from "@/server/pos/service";
 import { checkLicense } from "@/server/license/service";
 
 export interface CheckoutResult {
@@ -100,6 +108,55 @@ export async function createReturnAction(
   }
 }
 
+/** Halaman yang ikut berubah saat uang piutang berubah (sisa, poin, ringkasan). */
+function revalidatePayment(saleId: string) {
+  revalidatePath(`/sales/${saleId}`);
+  revalidatePath("/receivables");
+  revalidatePath("/customers", "layout");
+  revalidateReports();
+}
+
+/** Koreksi uang khusus Pemilik/Admin (yang boleh melihat Keuangan) — sama dengan servis & Rakit PC. */
+async function correctPayment(
+  saleId: string,
+  fn: (user: { id: string; tenantId: string }) => Promise<string>,
+): Promise<{ ok: boolean; message?: string }> {
+  const user = await getCurrentUser();
+  if (!can(user.role, "pos.use") || !can(user.role, "finance.view")) {
+    return { ok: false, message: "Koreksi pembayaran hanya bisa dilakukan Pemilik atau Admin." };
+  }
+  try {
+    const message = await fn(user);
+    revalidatePayment(saleId);
+    return { ok: true, message };
+  } catch (e) {
+    return { ok: false, message: e instanceof Error ? e.message : "Gagal." };
+  }
+}
+
+export async function voidSalePaymentAction(saleId: string, paymentId: string, reason: string) {
+  return correctPayment(saleId, async (u) => {
+    await voidSalePayment(u.tenantId, u.id, saleId, paymentId, String(reason ?? ""));
+    return "Catatan pembayaran dibatalkan.";
+  });
+}
+
+export async function refundSalePaymentAction(saleId: string, amount: number, method: string) {
+  const m = salePaymentSchema.shape.method.safeParse(method);
+  if (!m.success) return { ok: false, message: "Metode pengembalian tidak valid." };
+  return correctPayment(saleId, async (u) => {
+    await refundSalePayment(u.tenantId, u.id, saleId, amount, m.data);
+    return "Pengembalian dana dicatat hari ini.";
+  });
+}
+
+export async function setSaleKeepPaidAction(saleId: string, keep: boolean) {
+  return correctPayment(saleId, async (u) => {
+    await setSaleKeepPaid(u.tenantId, saleId, keep === true);
+    return keep ? "Dicatat: uang tetap diterima toko." : "Keputusan dicabut.";
+  });
+}
+
 /** Catat pembayaran piutang penjualan kredit. */
 export async function recordSalePaymentAction(
   saleId: string,
@@ -112,6 +169,7 @@ export async function recordSalePaymentAction(
 
   const parsed = salePaymentSchema.safeParse({
     amount: formData.get("amount"),
+    method: formData.get("method"),
     note: formData.get("note"),
   });
   if (!parsed.success) return { errors: toFieldErrors(parsed.error) };
@@ -122,11 +180,11 @@ export async function recordSalePaymentAction(
       user.id,
       saleId,
       parsed.data.amount,
+      parsed.data.method,
       expectedPaid,
       parsed.data.note || undefined,
     );
-    revalidatePath(`/sales/${saleId}`);
-    revalidatePath("/receivables");
+    revalidatePayment(saleId);
     return {
       ok: true,
       message: r.outstanding > 0 ? `Pembayaran tercatat. Sisa piutang: Rp ${r.outstanding.toLocaleString("id-ID")}.` : "Piutang lunas.",

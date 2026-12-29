@@ -3,7 +3,8 @@ import Link from "next/link";
 import { CheckCircle2, Wallet, FileText, AlertTriangle } from "lucide-react";
 import { getCurrentUser } from "@/lib/auth/dal";
 import { can } from "@/lib/rbac";
-import { listReceivables } from "@/server/pos/service";
+import { listReceivables, listSalePaymentIssues } from "@/server/pos/service";
+import { PaymentIssuesCard } from "@/components/payments/payment-issues-card";
 import { formatRupiah } from "@/lib/utils";
 import { buttonVariants } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
@@ -24,7 +25,10 @@ export default async function ReceivablesPage({
     return <Card className="p-8 text-center text-sm text-muted-foreground">Tidak punya izin.</Card>;
   }
   const { filter = "" } = await searchParams;
-  const receivables = await listReceivables(user.tenantId);
+  const [receivables, paymentIssues] = await Promise.all([
+    listReceivables(user.tenantId),
+    listSalePaymentIssues(user.tenantId),
+  ]);
   const totalOutstanding = receivables.reduce((s, r) => s + r.outstanding, 0);
   const overdueCount = receivables.filter((r) => r.overdue).length;
 
@@ -50,6 +54,13 @@ export default async function ReceivablesPage({
         <h1 className="text-2xl font-bold tracking-tight">Piutang Pelanggan</h1>
         <p className="text-muted-foreground">Penjualan kredit yang belum lunas.</p>
       </div>
+
+      <PaymentIssuesCard
+        issues={paymentIssues}
+        noun="penjualan kredit"
+        basePath="/sales"
+        description="Uang pelanggan di penjualan ini belum diputuskan. Buka penjualannya untuk membatalkan catatan, mengembalikan, atau menetapkan uangnya tetap diterima toko."
+      />
 
       {/* Ringkasan KPI */}
       <div className="grid grid-cols-1 gap-4 sm:grid-cols-3">

@@ -6,8 +6,18 @@ import { toast } from "sonner";
 import { Ban, Loader2 } from "lucide-react";
 import { voidSaleAction } from "@/server/pos/actions";
 import { ConfirmButton } from "@/components/ui/confirm-dialog";
+import { formatRupiah } from "@/lib/utils";
 
-export function VoidSaleButton({ saleId, number }: { saleId: string; number: string }) {
+export function VoidSaleButton({
+  saleId,
+  number,
+  received,
+}: {
+  saleId: string;
+  number: string;
+  /** Uang piutang/DP yang sudah diterima (0 = tidak ada). */
+  received: number;
+}) {
   const router = useRouter();
   const [pending, start] = useTransition();
 
@@ -30,7 +40,11 @@ export function VoidSaleButton({ saleId, number }: { saleId: string; number: str
       onConfirm={onConfirm}
       destructive
       title={`Batalkan transaksi ${number}?`}
-      description="Stok akan dikembalikan. Tindakan ini tidak bisa diurungkan."
+      description={`Stok akan dikembalikan. Tindakan ini tidak bisa diurungkan.${
+        received > 0
+          ? ` Uang ${formatRupiah(received)} sudah diterima. Setelah batal, putuskan di halaman ini: dikembalikan atau tetap diterima toko.`
+          : ""
+      }`}
       confirmText="Ya, batalkan"
     >
       {pending ? <Loader2 className="animate-spin" /> : <Ban />} Batalkan Transaksi

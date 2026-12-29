@@ -70,7 +70,8 @@ export async function reducePointsTo(
   if (earned <= p.target) return 0;
   const [since, customer] = await Promise.all([
     tx.pointEntry.aggregate({
-      where: { tenantId: p.tenantId, type: "EARN", ...p.ref, ...(p.startAt ? { createdAt: { gte: p.startAt } } : {}) },
+      // ADJUST = poin yang sudah ditarik lewat retur/void → jangan ditarik dua kali.
+      where: { tenantId: p.tenantId, type: { in: ["EARN", "ADJUST"] }, ...p.ref, ...(p.startAt ? { createdAt: { gte: p.startAt } } : {}) },
       _sum: { points: true },
     }),
     tx.customer.findFirst({ where: { id: p.customerId, tenantId: p.tenantId }, select: { points: true } }),

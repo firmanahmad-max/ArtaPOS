@@ -312,7 +312,7 @@ export async function getRecentActivity(
         })
       : [],
     db.salePayment.findMany({
-      where: { tenantId },
+      where: { tenantId, voidedAt: null, amount: { gt: 0 } },
       orderBy: { createdAt: "desc" },
       take: 3,
       select: { amount: true, createdAt: true, sale: { select: { id: true, number: true, paymentStatus: true } } },

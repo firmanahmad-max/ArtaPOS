@@ -123,7 +123,9 @@ const SECTIONS: Section[] = [
     steps: [
       "Di kasir, pilih metode Kredit/Tempo (wajib pilih pelanggan), isi DP & tanggal jatuh tempo.",
       "Buka menu Piutang untuk melihat tagihan berjalan & yang lewat tempo.",
-      "Buka detail penjualan → 'Terima Pembayaran' untuk mencatat pelunasan.",
+      "Buka detail penjualan → 'Terima Pembayaran' untuk mencatat pelunasan, lengkap dengan metodenya.",
+      "Salah catat? Pemilik/Admin menekan Batalkan di riwayat pembayaran dan mengisi alasannya; sisa piutang muncul lagi & poin member menyesuaikan. Laporan Keuangan tidak berubah, karena penjualan dihitung dari totalnya saat transaksi.",
+      "Penjualan kredit yang dibatalkan setelah menerima DP muncul di menu Piutang sebagai 'perlu dicek': catat pengembalian, atau tetapkan uangnya tetap diterima toko (mis. DP hangus).",
     ],
     example: "Jual laptop kredit DP 40%, tempo 30 hari → muncul di Piutang; saat pelanggan bayar sisa, catat hingga lunas.",
   },

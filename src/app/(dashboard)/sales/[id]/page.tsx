@@ -11,6 +11,7 @@ import { Badge } from "@/components/ui/badge";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { VoidSaleButton } from "../void-button";
 import { ReceivablePaymentForm } from "../receivable-payment-form";
+import { SalePayments } from "../sale-payments";
 import { ReturnForm } from "../return-form";
 import { formatLocalDateTime } from "@/lib/timezone";
 
@@ -32,6 +33,8 @@ export default async function SaleDetailPage({
   const outstanding = sale.total - sale.paid;
   const isReceivable = sale.status === "COMPLETED" && outstanding > 0;
   const canCollect = can(user.role, "pos.use");
+  // Hanya kredit yang punya catatan pembayaran (tunai: `paid` memuat kembalian).
+  const showPayments = sale.paymentMethod === "CREDIT" && (sale.payments.length > 0 || sale.paid > 0);
   const returnableItems = sale.items.filter((i) => i.qty - i.returnedQty > 0);
   const canReturn = can(user.role, "inventory.manage") && sale.status === "COMPLETED" && returnableItems.length > 0;
 
@@ -169,32 +172,36 @@ export default async function SaleDetailPage({
         </CardContent>
       </Card>
 
-      {sale.payments.length > 0 && (
+      {(showPayments || (isReceivable && canCollect)) && (
         <Card>
           <CardHeader>
-            <CardTitle>Riwayat Pembayaran</CardTitle>
+            <CardTitle>{isReceivable && canCollect ? "Terima Pembayaran Piutang" : "Pembayaran Piutang"}</CardTitle>
           </CardHeader>
-          <CardContent className="space-y-2 text-sm">
-            {sale.payments.map((p) => (
-              <div key={p.id} className="flex justify-between border-b pb-1 last:border-0">
-                <span className="text-muted-foreground">
-                  {formatLocalDateTime(p.createdAt, { dateStyle: "short", timeStyle: "short" })}
-                  {p.note ? ` · ${p.note}` : ""}
-                </span>
-                <span>{formatRupiah(p.amount)}</span>
-              </div>
-            ))}
-          </CardContent>
-        </Card>
-      )}
-
-      {isReceivable && canCollect && (
-        <Card>
-          <CardHeader>
-            <CardTitle>Terima Pembayaran Piutang</CardTitle>
-          </CardHeader>
-          <CardContent>
-            <ReceivablePaymentForm saleId={sale.id} paid={sale.paid} outstanding={outstanding} />
+          <CardContent className="space-y-4">
+            {isReceivable && canCollect && (
+              <ReceivablePaymentForm saleId={sale.id} paid={sale.paid} outstanding={outstanding} />
+            )}
+            {showPayments && (
+              <SalePayments
+                canCorrect={canCollect && can(user.role, "finance.view")}
+                sale={{
+                  id: sale.id,
+                  status: sale.status === "VOID" ? "CANCELLED" : sale.status,
+                  total: sale.total,
+                  paid: sale.paid,
+                  cancelKeepPaid: sale.cancelKeepPaid,
+                  payments: sale.payments.map((p) => ({
+                    id: p.id,
+                    amount: p.amount,
+                    method: p.method,
+                    note: p.note,
+                    createdAt: p.createdAt.toISOString(),
+                    voidedAt: p.voidedAt?.toISOString() ?? null,
+                    voidReason: p.voidReason,
+                  })),
+                }}
+              />
+            )}
           </CardContent>
         </Card>
       )}
@@ -241,7 +248,7 @@ export default async function SaleDetailPage({
         </Card>
       )}
 
-      {canVoid && <VoidSaleButton saleId={sale.id} number={sale.number} />}
+      {canVoid && <VoidSaleButton saleId={sale.id} number={sale.number} received={sale.paymentMethod === "CREDIT" ? sale.paid : 0} />}
     </div>
   );
 }

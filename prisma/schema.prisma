@@ -483,6 +483,8 @@ model Sale {
   paymentStatus PaymentStatus @default(PAID) // PAID utk tunai/transfer; kredit → UNPAID/PARTIAL
   paid          Int           @default(0) // jumlah dibayar/diterima (DP utk kredit)
   change        Int           @default(0) // kembalian (tunai)
+  // Penjualan kredit yang di-VOID & uangnya diputuskan tetap diterima toko (mis. DP hangus).
+  cancelKeepPaid Boolean      @default(false)
   dueDate       DateTime? // jatuh tempo piutang (penjualan kredit)
   cashierId     String?
   cashierName   String?
@@ -510,13 +512,18 @@ model Sale {
 
 /// Pembayaran piutang penjualan kredit (DP & cicilan).
 model SalePayment {
-  id          String   @id @default(cuid())
+  id          String         @id @default(cuid())
   tenantId    String
   saleId      String
-  amount      Int
+  amount      Int // negatif = pengembalian dana ke pelanggan
+  method      PaymentMethod?
   note        String?
   createdById String?
-  createdAt   DateTime @default(now())
+  createdAt   DateTime       @default(now())
+  // Dibatalkan karena salah catat: baris disimpan sbg jejak, tak dihitung lagi.
+  voidedAt    DateTime?
+  voidedById  String?
+  voidReason  String?
 
   sale Sale @relation(fields: [saleId], references: [id], onDelete: Cascade)
 

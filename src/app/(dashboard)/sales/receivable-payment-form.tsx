@@ -7,6 +7,7 @@ import { recordSalePaymentAction } from "@/server/pos/actions";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
+import { Select } from "@/components/ui/select";
 
 export function ReceivablePaymentForm({
   saleId,
@@ -32,7 +33,15 @@ export function ReceivablePaymentForm({
           <Label htmlFor="amount">Jumlah Bayar (maks {outstanding.toLocaleString("id-ID")})</Label>
           <Input id="amount" name="amount" type="number" min="1" max={outstanding} placeholder="0" required />
         </div>
-        <div className="flex flex-[2] flex-col gap-2">
+        <div className="flex flex-col gap-2">
+          <Label htmlFor="method">Metode</Label>
+          <Select id="method" name="method" defaultValue="CASH" className="sm:w-32">
+            <option value="CASH">Tunai</option>
+            <option value="TRANSFER">Transfer</option>
+            <option value="QRIS">QRIS</option>
+          </Select>
+        </div>
+        <div className="flex flex-1 flex-col gap-2">
           <Label htmlFor="note">Catatan</Label>
           <Input id="note" name="note" placeholder="mis. cicilan ke-1" />
         </div>

@@ -3,13 +3,15 @@ import { moveStock } from "@/server/shared/stock";
 import { assertFreshPaid } from "@/server/shared/payment";
 import { db } from "@/lib/db";
 import type { Prisma } from "@/generated/prisma/client";
+import type { PaymentMethod } from "@/generated/prisma/enums";
 import { nextDocNumber } from "@/server/shared/numbering";
 import type { SaleInput } from "@/lib/validations/pos";
 import { splitConsignment } from "@/lib/consignment-calc";
 import { consignmentSaleName, parseComponents } from "@/lib/consignment-set";
 import { usedSaleName } from "@/lib/used-item";
 import { earnedPointsTarget, programStarted, resolveRedemption, saleEligibleRupiah } from "@/lib/loyalty";
-import { awardPointsUpTo, loadLoyalty } from "@/server/loyalty/service";
+import { paidAfterVoid, paymentIssue, paymentStatusOf, refundError, voidError } from "@/lib/service-payment";
+import { awardPointsUpTo, loadLoyalty, reducePointsTo } from "@/server/loyalty/service";
 import { rewardReferralForDoc } from "@/server/referrals/service";
 
 /** Service POS — checkout transaksional, ter-scope tenantId. */
@@ -153,6 +155,7 @@ export async function createReturn(
   lines: { saleItemId: string; qty: number }[],
 ) {
   return db.$transaction(async (tx) => {
+    await lockSaleRow(tx, tenantId, saleId); // klik ganda → retur kedua melihat sisa terbaru
     const sale = await tx.sale.findFirst({
       where: { id: saleId, tenantId, status: "COMPLETED" },
       include: { items: true },
@@ -243,66 +246,189 @@ export async function listReceivables(tenantId: string) {
   }));
 }
 
+const PAY_SALE_SELECT = {
+  id: true,
+  number: true,
+  status: true,
+  paymentMethod: true,
+  total: true,
+  paid: true,
+  cancelKeepPaid: true,
+  customerId: true,
+  createdAt: true,
+  items: { where: { consignmentItemId: { not: null } }, select: { subtotal: true } },
+} as const;
+
+type PaySale = Prisma.SaleGetPayload<{ select: typeof PAY_SALE_SELECT }>;
+
+/** KUNCI baris penjualan: pembayaran, koreksi, void & retur satu penjualan antre di sini. */
+async function lockSaleRow(tx: Prisma.TransactionClient, tenantId: string, saleId: string) {
+  await tx.sale.updateMany({ where: { id: saleId, tenantId }, data: { paid: { increment: 0 } } });
+}
+
+async function lockPaySale(tx: Prisma.TransactionClient, tenantId: string, saleId: string): Promise<PaySale> {
+  await lockSaleRow(tx, tenantId, saleId);
+  const sale = await tx.sale.findFirst({ where: { id: saleId, tenantId }, select: PAY_SALE_SELECT });
+  if (!sale) throw new Error("Penjualan tidak ditemukan.");
+  return sale;
+}
+
+/** Total catatan pembayaran yang berlaku. */
+async function saleLedger(tx: Prisma.TransactionClient, tenantId: string, saleId: string) {
+  const agg = await tx.salePayment.aggregate({ where: { tenantId, saleId, voidedAt: null }, _sum: { amount: true } });
+  return agg._sum.amount ?? 0;
+}
+
+/**
+ * Uang penjualan yang perlu diputuskan. Hanya KREDIT: penjualan tunai tidak punya catatan
+ * pembayaran, `paid`-nya memuat kembalian, dan uangnya langsung kembali saat di-void.
+ */
+function saleIssue(s: Pick<PaySale, "status" | "paymentMethod" | "total" | "paid" | "cancelKeepPaid">, ledger: number) {
+  if (s.paymentMethod !== "CREDIT") return null;
+  return paymentIssue({ ...s, status: s.status === "VOID" ? "CANCELLED" : s.status, ledger });
+}
+
+/**
+ * Samakan poin penjualan KREDIT dengan uang yang masuk: pelunasan memberi sisa poinnya,
+ * koreksi menariknya lagi. Penjualan sebelum tanggal mulai program tidak mendapat poin,
+ * dan poin penjualan VOID sudah ditarik saat void.
+ */
+async function syncSalePoints(tx: Prisma.TransactionClient, tenantId: string, sale: PaySale, paid: number) {
+  if (!sale.customerId || sale.status !== "COMPLETED") return;
+  const cfg = await loadLoyalty(tx, tenantId);
+  if (!cfg.started || (cfg.startAt && sale.createdAt < cfg.startAt)) return;
+  const consignmentNet = sale.items.reduce((s, i) => s + i.subtotal, 0);
+  const base = {
+    tenantId,
+    customerId: sale.customerId,
+    target: earnedPointsTarget(saleEligibleRupiah(sale.total, consignmentNet), sale.total, paid),
+    ref: { saleId: sale.id },
+  };
+  const delta =
+    paid > sale.paid
+      ? await awardPointsUpTo(tx, { ...base, note: `Pembayaran ${sale.number}` })
+      : -(await reducePointsTo(tx, { ...base, startAt: cfg.startAt, note: `Koreksi pembayaran ${sale.number}` }));
+  if (delta !== 0) await tx.sale.update({ where: { id: sale.id }, data: { pointsEarned: { increment: delta } } });
+}
+
+function setSalePaid(tx: Prisma.TransactionClient, sale: PaySale, paid: number) {
+  return tx.sale.update({ where: { id: sale.id }, data: { paid, paymentStatus: paymentStatusOf(sale.total, paid) } });
+}
+
 /** Catat pembayaran piutang (cicilan/pelunasan). */
 export async function recordSalePayment(
   tenantId: string,
   userId: string,
   saleId: string,
   amount: number,
+  method: PaymentMethod,
   /** Uang yang sudah dibayar MENURUT LAYAR — beda dari DB = klik ganda / layar basi. */
   expectedPaid: number,
   note?: string,
 ) {
   return db.$transaction(async (tx) => {
-    // Kunci baris penjualan dulu agar pembayaran bersamaan antre (lihat shared/payment).
-    await tx.sale.updateMany({ where: { id: saleId, tenantId }, data: { paid: { increment: 0 } } });
-    const sale = await tx.sale.findFirst({
-      where: { id: saleId, tenantId, status: "COMPLETED" },
-      select: {
-        id: true,
-        number: true,
-        total: true,
-        paid: true,
-        customerId: true,
-        createdAt: true,
-        items: { where: { consignmentItemId: { not: null } }, select: { subtotal: true } },
-      },
-    });
-    if (!sale) throw new Error("Penjualan tidak ditemukan.");
+    const sale = await lockPaySale(tx, tenantId, saleId);
+    if (sale.status !== "COMPLETED") throw new Error("Penjualan tidak ditemukan.");
     assertFreshPaid(sale.paid, expectedPaid);
     const outstanding = sale.total - sale.paid;
     if (outstanding <= 0) throw new Error("Piutang sudah lunas.");
     if (amount > outstanding) throw new Error(`Maksimal pembayaran ${outstanding}.`);
 
     await tx.salePayment.create({
-      data: { tenantId, saleId, amount, note: note || null, createdById: userId },
+      data: { tenantId, saleId: sale.id, amount, method, note: note || null, createdById: userId },
     });
     const newPaid = sale.paid + amount;
-    await tx.sale.update({
-      where: { id: sale.id },
-      data: { paid: newPaid, paymentStatus: newPaid >= sale.total ? "PAID" : "PARTIAL" },
-    });
-    // Poin penjualan KREDIT mengikuti uang yang masuk: pelunasan memberi sisa poinnya.
-    // Penjualan sebelum tanggal mulai program tidak mendapat poin.
-    if (sale.customerId) {
-      const cfg = await loadLoyalty(tx, tenantId);
-      if (cfg.started && (!cfg.startAt || sale.createdAt >= cfg.startAt)) {
-        const consignmentNet = sale.items.reduce((s, i) => s + i.subtotal, 0);
-        const added = await awardPointsUpTo(tx, {
-          tenantId,
-          customerId: sale.customerId,
-          target: earnedPointsTarget(saleEligibleRupiah(sale.total, consignmentNet), sale.total, newPaid),
-          ref: { saleId: sale.id },
-          note: `Pembayaran ${sale.number}`,
-        });
-        if (added > 0) await tx.sale.update({ where: { id: sale.id }, data: { pointsEarned: { increment: added } } });
-      }
-    }
+    await setSalePaid(tx, sale, newPaid);
+    await syncSalePoints(tx, tenantId, sale, newPaid);
     return { paid: newPaid, outstanding: sale.total - newPaid, saleId: sale.id };
   }).then(async (r) => {
     // Kredit LUNAS → mungkin transaksi pertama teman yang diajak (bonus ajak teman).
     if (r.outstanding <= 0) await rewardReferralForDoc(tenantId, { saleId: r.saleId });
     return { paid: r.paid, outstanding: r.outstanding };
+  });
+}
+
+/**
+ * Batalkan pembayaran piutang yang SALAH CATAT (baris disimpan sebagai jejak); sisa
+ * piutangnya muncul lagi. Laporan Keuangan tidak terpengaruh: penjualan diakui dari
+ * `total` pada tanggal transaksi.
+ */
+export async function voidSalePayment(tenantId: string, userId: string, saleId: string, paymentId: string, reason: string) {
+  return db.$transaction(async (tx) => {
+    const sale = await lockPaySale(tx, tenantId, saleId);
+    const p = await tx.salePayment.findFirst({ where: { id: paymentId, saleId: sale.id, tenantId, voidedAt: null } });
+    if (!p) throw new Error("Pembayaran tidak ditemukan atau sudah dibatalkan.");
+    const paid = paidAfterVoid({ paid: sale.paid, ledger: await saleLedger(tx, tenantId, sale.id), amount: p.amount });
+    const err = voidError({ reason }, paid);
+    if (err) throw new Error(err);
+    await setSalePaid(tx, sale, paid);
+    await tx.salePayment.update({
+      where: { id: p.id },
+      data: { voidedAt: new Date(), voidedById: userId, voidReason: reason.trim() },
+    });
+    await syncSalePoints(tx, tenantId, sale, paid);
+    return { paid };
+  });
+}
+
+/** Catat pengembalian dana (uang nyata keluar HARI INI) untuk penjualan kredit yang di-void. */
+export async function refundSalePayment(
+  tenantId: string,
+  userId: string,
+  saleId: string,
+  amount: number,
+  method: PaymentMethod,
+) {
+  return db.$transaction(async (tx) => {
+    const sale = await lockPaySale(tx, tenantId, saleId);
+    if (sale.paymentMethod !== "CREDIT") throw new Error("Hanya untuk penjualan kredit.");
+    const issue = saleIssue(sale, await saleLedger(tx, tenantId, sale.id));
+    if (issue?.kind === "DUPLICATE") throw new Error("Batalkan dulu catatan pembayaran yang ganda.");
+    if (!issue) throw new Error("Tidak ada uang yang perlu dikembalikan di penjualan ini.");
+    const err = refundError(amount, issue.amount);
+    if (err) throw new Error(err);
+    const paid = sale.paid - amount;
+    await setSalePaid(tx, sale, paid);
+    await tx.salePayment.create({
+      data: { tenantId, saleId: sale.id, amount: -amount, method, note: "Pengembalian dana", createdById: userId },
+    });
+    await syncSalePoints(tx, tenantId, sale, paid);
+    return { paid };
+  });
+}
+
+/** Putuskan uang penjualan kredit yang di-VOID tetap diterima toko, atau cabut keputusan itu. */
+export async function setSaleKeepPaid(tenantId: string, saleId: string, keep: boolean) {
+  const r = await db.sale.updateMany({
+    where: { id: saleId, tenantId, status: "VOID", paymentMethod: "CREDIT", paid: { gt: 0 } },
+    data: { cancelKeepPaid: keep },
+  });
+  if (r.count !== 1) throw new Error("Hanya untuk penjualan kredit yang dibatalkan dan sudah menerima uang.");
+}
+
+/** Penjualan kredit yang uangnya perlu diputuskan (di-void / tercatat ganda). */
+export async function listSalePaymentIssues(tenantId: string) {
+  const rows = await db.sale.findMany({
+    where: {
+      tenantId,
+      paymentMethod: "CREDIT",
+      OR: [{ status: "VOID", paid: { gt: 0 } }, { payments: { some: { voidedAt: null } } }],
+    },
+    select: {
+      id: true,
+      number: true,
+      status: true,
+      paymentMethod: true,
+      total: true,
+      paid: true,
+      cancelKeepPaid: true,
+      payments: { where: { voidedAt: null }, select: { amount: true } },
+    },
+    orderBy: { createdAt: "desc" },
+  });
+  return rows.flatMap((s) => {
+    const issue = saleIssue(s, s.payments.reduce((n, p) => n + p.amount, 0));
+    return issue ? [{ id: s.id, number: s.number, ...issue }] : [];
   });
 }
 
@@ -346,6 +472,7 @@ export async function salesSummary(tenantId: string) {
 /** Batalkan transaksi (VOID): kembalikan stok + catat movement RETURN_IN. */
 export async function voidSale(tenantId: string, userId: string, saleId: string) {
   return db.$transaction(async (tx) => {
+    await lockSaleRow(tx, tenantId, saleId); // klik ganda → void kedua melihat status VOID
     const sale = await tx.sale.findFirst({
       where: { id: saleId, tenantId },
       include: { items: true },
